@@ -101,19 +101,4 @@ rule hourglass_analysis:
 
 rule validate_all:
     input:
-        expand(
-            "outputs/Hourglass/Validate_cell_labels/{sample}/{sample}.html",
-            sample=[
-                "ptr_tenx_batch1",
-                "ptr_tenx_batch2",
-                "ptr_tenx_tsv1",
-                "ptr_tenx_tsv2",
-                "ptr_tenx_tsv3",
-                "ptr_tenx_tsv4",
-                "ptr_tenx_tsv5",
-                "egr_nextseq_batch1",
-                "egr_nextseq_batch2",
-                "egr_tenx_batch1",
-                "lch_tenx_batch1"
-            ]
-        )
+        "outputs/Hourglass/Validate_cell_labels/Validate_cell_labels.html"
