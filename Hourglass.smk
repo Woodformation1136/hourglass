@@ -593,47 +593,147 @@ rule qi_hourglass_summary:
         " > {log:q} 2>&1
         """
 
+SAMPLES_CELL_LABEL = [
+    "egr_tenx_batch1",
+    "egr_nextseq_batch1",
+    "egr_nextseq_batch2",
+    "lch_tenx_batch1",
+    "ptr_tenx_batch1",
+    "ptr_tenx_batch2",
+    "ptr_tenx_tsv1",
+    "ptr_tenx_tsv2",
+    "ptr_tenx_tsv3",
+    "ptr_tenx_tsv4",
+    "ptr_tenx_tsv5",
+    "tar_nextseq_batch1",
+]
+
+
+CELL_LABEL_CANDIDATES = [
+    "Ray Organizer",
+    "Ray Precursor",
+    "Ray",
+    "Fusiform Organizer",
+    "Fusiform Early Precursor",
+    "Fusiform Intermediate Precursor",
+    "Fiber",
+    "Vessel",
+]
+
 
 rule validate_cell_label:
-    container: "docker://chiaenu/rstudio-seurat:5.0.0-spacexr-slingshot2.4.0-dtw-sccore-dosnow"
+    container:
+        "docker://chiaenu/rstudio-seurat:5.0.0-spacexr-slingshot2.4.0-dtw-sccore-dosnow"
     threads: 2
     resources:
-        mem_mb=3000,
-        runtime=20
+        mem_mb=8000,
+        runtime=120
     input:
         rmd="notebooks/Validate_cell_labels.Rmd",
-        helper="notebooks/scripts/hourglass_analysis.R",
-        path_10x=lambda wildcards: functions.query(config["samples"], "name", wildcards.sample)["results_old"]["10x"],
-        path_cell_label="outputs/Hourglass/transfer_cell_label/{sample}/cell_label.csv",
-        path_known_markers="test/known_markers.tsv"
+        helper="notebooks/scripts/cell_label_validation.R",
+        path_10x=lambda wildcards: [
+            functions.query(config["samples"], "name", sample)["results_old"]["10x"]
+            for sample in SAMPLES_CELL_LABEL
+        ],
+        path_cell_label=expand(
+            "outputs/Hourglass/transfer_cell_label/{sample}/cell_label.csv",
+            sample=SAMPLES_CELL_LABEL
+        ),
+        path_known_markers="test/marker_panel_cell_type_order.csv",
+        path_orthogroup="outputs/ortholog_info.csv",
+        path_shuai_orthogroups="references/Shuai_orthogroups/Orthogroups.txt",
+        path_mapping_overrides="test/marker_mapping_overrides.csv",
+        path_consensus=expand(
+            "test/Hourglass/Consensus_cell_labelling_ptr/{cell_label}.csv",
+            cell_label=CELL_LABEL_CANDIDATES
+        )
     output:
-        outdir=directory("outputs/Hourglass/Validate_cell_labels/{sample}"),
-        html="outputs/Hourglass/Validate_cell_labels/{sample}/{sample}.html"
+        outdir=directory("outputs/Hourglass/Validate_cell_labels/"),
+        html="outputs/Hourglass/Validate_cell_labels/Validate_cell_labels.html"
     params:
-        path_intermediate="outputs/Hourglass/Validate_cell_labels/{sample}/rmd_intermediate/",
-        path_debug_figure="test-Hourglass/Validate_cell_labels/"
+        sample_id=SAMPLES_CELL_LABEL,
+        # Optional explicit metadata; omitted IDs remain separate sample profiles.
+        bio_id=[
+            config.get("cell_label_bio_ids", {}).get(sample) or "__sample__"
+            for sample in SAMPLES_CELL_LABEL
+        ],
+        tmp="test/Hourglass/Validate_cell_labels/sample_info.csv",
+        path_intermediate="outputs/Hourglass/Validate_cell_labels/rmd_intermediate/",
+        path_debug_figure="test-Hourglass/Validate_cell_labels/",
+        path_consensus_dir="test/Hourglass/Consensus_cell_labelling_ptr/",
+        reference_sample="ptr_tenx_batch1",
+        reuse_results="FALSE",  # Use "TRUE" to summarize the existing RDS without reloading counts.
+        make_dotplots="FALSE"   # Full gene-by-gene plots are an optional audit.
     log:
-        "logs/Hourglass/Validate_cell_labels/{sample}.log"
+        "logs/Hourglass/Validate_cell_labels/validate_cell_labels.log"
     shell:
-        """
-        Rscript -e "rmarkdown::render(
-            '{input.rmd}',
-            output_dir = '{output.outdir}',
-            output_file = basename('{output.html}'),
-            intermediates_dir = '{params.path_intermediate}',
-            knit_root_dir = '~',
-            clean = TRUE,
-            envir = new.env(parent = globalenv()),
-            params = list(
-                # global
-                path_known_markers = '{input.path_known_markers}',
-                path_helper = '{input.helper}',
-                
-                # sample-specific
-                sample_id = '{wildcards.sample}',
-                path_10x = '{input.path_10x}',
-                path_cell_label = '{input.path_cell_label}',
-                path_output = '{params.path_debug_figure}'
+        r"""
+        # Prepare directories.
+        mkdir -p \
+            "$(dirname {params.tmp:q})" \
+            "$(dirname {log:q})" \
+            {output.outdir:q} \
+            {params.path_intermediate:q} \
+            {params.path_debug_figure:q}
+
+        # Write the sample manifest in the same order as the input lists.
+        sample_ids=({params.sample_id:q})
+        paths_10x=({input.path_10x:q})
+        label_paths=({input.path_cell_label:q})
+        bio_ids=({params.bio_id:q})
+
+        test "${{#sample_ids[@]}}" -eq "${{#paths_10x[@]}}"
+        test "${{#sample_ids[@]}}" -eq "${{#label_paths[@]}}"
+        test "${{#sample_ids[@]}}" -eq "${{#bio_ids[@]}}"
+
+        csv_column() {{
+            for value in "$@"; do
+                if [[ "$value" == "__sample__" ]]; then value=""; fi
+                value="${{value//\"/\"\"}}"
+                printf '"%s"\n' "$value"
+            done
+        }}
+
+        printf 'sample_id,path_10x,path_cell_label,bio_id\n' > {params.tmp:q}
+        paste -d ',' \
+            <(csv_column "${{sample_ids[@]}}") \
+            <(csv_column "${{paths_10x[@]}}") \
+            <(csv_column "${{label_paths[@]}}") \
+            <(csv_column "${{bio_ids[@]}}") \
+            >> {params.tmp:q}
+
+        # Render from the repository root, not the home directory.
+        Rscript -e "
+            root <- normalizePath(getwd(), mustWork = TRUE)
+
+            rmarkdown::render(
+                input = file.path(root, '{input.rmd}'),
+                output_dir = file.path(root, '{output.outdir}'),
+                output_file = basename('{output.html}'),
+                intermediates_dir = file.path(root, '{params.path_intermediate}'),
+                knit_root_dir = root,
+                clean = TRUE,
+                envir = new.env(parent = globalenv()),
+                params = list(
+                    project_root = root,
+                    path_helper = '{input.helper}',
+                    path_known_markers = '{input.path_known_markers}',
+                    path_orthogroup = '{input.path_orthogroup}',
+                    path_shuai_orthogroups = '{input.path_shuai_orthogroups}',
+                    path_mapping_overrides = '{input.path_mapping_overrides}',
+                    path_sample_info = '{params.tmp}',
+                    path_output = '{params.path_debug_figure}',
+                    path_consensus_dir = '{params.path_consensus_dir}',
+                    reference_sample = '{params.reference_sample}',
+                    similarity_plot_scope = 'reference',
+                    dot_min_size = 0.6,
+                    dot_low_colour = 'grey90',
+                    summary_pseudocount = 0.1,
+                    summary_rows_per_page = 24,
+                    make_sample_heatmaps = TRUE,
+                    make_dotplots = {params.make_dotplots},
+                    reuse_results = {params.reuse_results}
+                )
             )
-        )" > {log} 2>&1 
+        " > {log:q} 2>&1
         """
