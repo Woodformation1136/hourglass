@@ -261,7 +261,7 @@ sct <- sct[genes, spots, drop = FALSE]
 totals <- Matrix::colSums(
     GetAssayData(sp_xylem, assay = "Spatial", layer = "counts")[, spots]
 )
-logcpm <- log1p(raw %*% Matrix::Diagonal(x = 1e4 / totals))
+lognorm <- log1p(raw %*% Matrix::Diagonal(x = 1e4 / totals))
 
 # Within-layer mean gene variance
 layer <- sp_xylem$radial_layer
@@ -276,7 +276,7 @@ calc <- function(X) {
 
 V <- rbind(
     raw_counts = calc(raw),
-    logCPM = calc(logcpm),
+    logNormazlied = calc(lognorm),
     SCT_residuals = calc(sct)
 )
 V
@@ -302,7 +302,7 @@ p <- ggplot(df, aes(layer, relative, color = method, group = method)) +
     geom_point(size = 3.5) +
     scale_color_manual(values = c(
         raw_counts = "#E67D74",
-        logCPM = "#1EAA78",
+        logNormazlied = "#1EAA78",
         SCT_residuals = "#6697E8"
     )) +
     scale_y_continuous(labels = function(x) paste0(x, "%")) +
