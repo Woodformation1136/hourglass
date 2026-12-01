@@ -296,7 +296,7 @@ df <- df %>%
     ungroup()
 
 # Plot
-p <- ggplot(df, aes(layer, relative, color = method, group = method)) +
+p <- ggplot(subset(df, method == "SCT_residuals"), aes(layer, relative, color = method, group = method)) +
     geom_hline(yintercept = 100, linetype = "dashed", color = "grey70") +
     geom_line(linewidth = 1.2) +
     geom_point(size = 3.5) +
@@ -324,6 +324,15 @@ ggsave(
   width=6,
   height=4
 )
+{
+  svg(
+    filename = file.path(dirout_tmp, "transcriptomic_heterogeneity.svg"),
+    width=6,
+    height=4
+  )
+  print(p)
+  dev.off()
+}
 ```
 
 # OLD
