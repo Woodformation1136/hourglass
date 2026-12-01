@@ -28,8 +28,6 @@ params:
   path_diamond_output: rawdata/PMID41013691/run-diamond/matches.tsv
   path_annot_info: references/Ptr/annotation/Ptrichocarpa_533_v4.1.annotation_info.txt
   outdir: test/protoplast_sensitive
-  
-
 ---
 
 # Setup
@@ -39,6 +37,11 @@ knitr::opts_chunk$set(message = FALSE, warning = TRUE, collapse = TRUE, comment 
 library(Seurat)
 library(DESeq2)
 library(dplyr)
+library(tibble)
+library(purrr)
+library(stringr)
+library(ComplexUpset)
+library(ggplot2)
 ```
 
 Params
@@ -110,8 +113,7 @@ head(ptr_rbest_matches_90)
 
 # Pseudobulk expression
 
-Sum **raw RNA counts**, never integrated, scaled or log-normalized expression.
-Each column represents one biological sample in one matched state.
+Sum **raw RNA counts**, never integrated, scaled or log-normalized expression. Each column represents one biological sample in one matched state.
 
 ```{r pseudobulk}
 # sc data
@@ -303,7 +305,6 @@ dds2 <- DESeqDataSetFromMatrix(
 dds2$protoplasting <- relevel(dds2$protoplasting, ref = "no_protoplasting")
 ```
 
-
 ```{r differential-expression}
 dds <- DESeq(dds)
 dds2 <- DESeq(dds2)
@@ -337,7 +338,6 @@ p_vol_scsn <- ggplot(
   )
 p_vol_scsn
 ```
-
 
 ```{r}
 data_plot <- as.data.frame(res2)
@@ -387,7 +387,6 @@ deg_scsp <- as.data.frame(res2) %>%
 head(deg_scsn); head(deg_scsp)
 ```
 
-
 ```{r}
 if (!require("VennDiagram", character.only = TRUE)) {
   install.packages("VennDiagram")
@@ -433,7 +432,6 @@ venn.diagram(
 )
 ```
 
-
 ```{r, echo=FALSE}
 res_all <- full_join(
   as.data.frame(res) %>% mutate(gene = res@rownames), 
@@ -455,3 +453,4 @@ res_all$arab_defline <- arab_defline[res_all$gene]
 dir.create(params$outdir)
 write.csv(res_all, file.path(params$outdir, "dea_all.csv"))
 ```
+
