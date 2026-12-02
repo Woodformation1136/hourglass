@@ -111,10 +111,6 @@ def observed_params(sample):
         "open.begin": True,
         "open.end": True,
     }
-    score_params = config.get("plotting_sample_score_params", {})
-    for field in ["score_columns", "score_labels"]:
-        if field in score_params:
-            params[field] = score_params[field]
     params.update(config.get("plotting_observed_params", {}))
     params.update(config.get("plotting_observed_by_sample", {}).get(sample, {}))
     params["sample_id"] = sample
@@ -122,17 +118,10 @@ def observed_params(sample):
 
 
 def saved_score_params(overrides=None):
-    # The actual key_data CSVs use data_type (confirmed in the exported validation report).
-    # Keep these overrides separate from observed_params so adding this target
-    # does not invalidate the existing reconstructed observed caches.
-    common = config.get("plotting_sample_score_params", {})
-    overrides = overrides or {}
-    columns = {
-        "kind": "data_type",
-        **common.get("score_columns", {}),
-        **overrides.get("score_columns", {}),
+    return {
+        **config.get("plotting_sample_score_params", {}),
+        **(overrides or {}),
     }
-    return {**common, **overrides, "score_columns": columns}
 
 
 def intra_params(sample, plot_set):
@@ -429,7 +418,6 @@ rule validate_hourglass_observed:
     params:
         key_spearman=lambda wc: key_data(wc.sample, "spearman"),
         key_pearson=lambda wc: key_data(wc.sample, "pearson"),
-        score_params=lambda wc: json.dumps(saved_score_params()),
     log:
         "logs/Plotting/validation/{sample}.log"
     shell:
@@ -437,6 +425,6 @@ rule validate_hourglass_observed:
         Rscript {input.script:q} \\
             {wildcards.sample:q} {input.cache:q} \\
             {params.key_spearman:q} {params.key_pearson:q} \\
-            {params.score_params:q} {output.validation:q} \\
+            {output.validation:q} \\
             > {log:q} 2>&1
         """

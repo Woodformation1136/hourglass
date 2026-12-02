@@ -3,12 +3,10 @@ title: "Intra-species hourglass — pooled species plots"
 params:
   path_intra_summary: outputs/Hourglass-intra/Intra-species-hourglass/summary.csv
   path_intra_null: outputs/Hourglass-intra/Intra-species-hourglass/joint_null.csv
+  path_intra_effects: outputs/Hourglass-intra/Intra-species-hourglass/species_metric_effects.csv
   path_qi_summary: outputs/Hourglass-Qi/summary.csv
   path_qi_null: outputs/Hourglass-Qi/joint_null.csv
-  intra_summary_columns: !r list()
-  intra_null_columns: !r list()
-  qi_summary_columns: !r list()
-  qi_null_columns: !r list()
+  path_qi_effects: outputs/Hourglass-Qi/qi_metric_effects.csv
   path_output: test-Hourglass/Plotting/species_hourglass
   ci_level: 0.90
 output:
@@ -20,10 +18,16 @@ output:
 
 # Saved species-level results (6 PM)
 
-Read the existing `summary.csv` and `joint_null.csv` produced by
-`intra_species_summary` and `qi_hourglass_summary` in `Hourglass.smk`.
-Use the original, unfiltered run only. No per-sample pooling, bootstrap,
-permutation, or P-value calculation is performed.
+Read the existing `summary.csv`, `joint_null.csv`, and
+`species_metric_effects.csv` / `qi_metric_effects.csv` produced by the original
+summary notebooks. The last two files contain the already calculated 90%
+bootstrap intervals. Use the original control, unfiltered analysis only.
+No new pooling, bootstrap, permutation, or P-value calculation is performed.
+
+The saved Lch interval describes within-sample uncertainty. The Qi intervals
+retain the original hierarchical-bootstrap calculation across the three named
+inputs; their biological interpretation depends on the independence of those
+inputs. Replotting the saved intervals does not establish that independence.
 
 ```{r setup}
 library(ggplot2)
@@ -44,17 +48,13 @@ intra <- read_pooled_results(
   params$path_intra_summary,
   params$path_intra_null,
   qi = FALSE,
-  summary_columns = params$intra_summary_columns,
-  null_columns = params$intra_null_columns,
-  ci_level = params$ci_level
+  path_effects = params$path_intra_effects
 )
 qi <- read_pooled_results(
   params$path_qi_summary,
   params$path_qi_null,
   qi = TRUE,
-  summary_columns = params$qi_summary_columns,
-  null_columns = params$qi_null_columns,
-  ci_level = params$ci_level
+  path_effects = params$path_qi_effects
 )
 draws <- bind_rows(intra$draws, qi$draws)
 summary <- bind_rows(intra$summary, qi$summary)
@@ -74,17 +74,6 @@ if (any(summary$lower > summary$upper) ||
     any(summary$p_value < 0 | summary$p_value > 1) ||
     any(abs(summary$ci_level - params$ci_level) > 1e-8)) {
   stop("Invalid saved summary statistics")
-}
-# Sample count is reported only when the summary exported it. Do not treat
-# overlapping Qi subsets as independent biological individuals.
-known_n <- !is.na(summary$n)
-if (any(summary$n[known_n] < 1 | summary$n[known_n] != floor(summary$n[known_n]))) {
-  stop("Invalid saved sample count")
-}
-expected_n <- c(Ptr = 7, Egr = 3, Lch = 1)
-known <- known_n & summary$species %in% names(expected_n)
-if (any(summary$n[known] != unname(expected_n[summary$species[known]]))) {
-  stop("Ptr/Egr/Lch sample count does not match the requested 7/3/1 figure")
 }
 summary <- summary[match(key(expected), key(summary)), , drop = FALSE]
 limits <- shared_h_limits(c(

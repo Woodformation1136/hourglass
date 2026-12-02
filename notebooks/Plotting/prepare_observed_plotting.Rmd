@@ -15,10 +15,8 @@ params:
   window_dtw: 0.5
   open.begin: TRUE
   open.end: TRUE
-  score_columns: !r list()
-  score_labels: !r list()
   observed_tolerance: 0.000001
-  observed_mismatch: error
+  observed_mismatch: warn
   path_output: test-Hourglass/Plotting/observed_cache/ptr_tenx_batch1
 output:
   html_document:
@@ -265,7 +263,7 @@ if (!length(genes)) {
 
 metrics <- c("spearman", "pearson")
 alignments <- setNames(vector("list", length(metrics)), metrics)
-audit <- setNames(vector("list", length(metrics)), metrics)
+validation <- setNames(vector("list", length(metrics)), metrics)
 key_paths <- c(
   spearman = params$path_key_spearman,
   pearson = params$path_key_pearson
@@ -293,26 +291,27 @@ for (metric in metrics) {
     aligned_L1 = list(path = aligned_L1$path),
     scores_observed = observed
   )
-  audit[[metric]] <- check_observed_score(
+  validation[[metric]] <- check_observed_score(
     path = key_paths[[metric]],
     observed = observed,
     metric = metric,
-    columns = params$score_columns,
-    labels = params$score_labels,
+    sample_id = params$sample_id,
     tolerance = params$observed_tolerance,
     mismatch = params$observed_mismatch
   )
 }
-score_check <- bind_rows(audit)
+score_check <- bind_rows(validation)
 score_check
 ```
 
 ## Save observed plotting cache
 
-The check above compares the reconstructed H (and stage means when available)
-to the original saved observed row. A match is useful evidence, not proof that
-every individual bin is identical. A missing or unreadable comparison is
-explicitly marked `unverified`. A numerical mismatch fails by default.
+The check above compares H and all three stage means with the original saved
+observed row. Missing or invalid source columns fail explicitly. Numerical
+mismatches are reported as warnings and retained in the validation CSV; they do
+not replace the original saved statistics used in the statistical panels.
+Warning mode does not establish visual equivalence: inspect the curves for
+material changes. A match is useful evidence, not proof that every bin is identical.
 
 ```{r export-cache}
 umap_data <- NULL

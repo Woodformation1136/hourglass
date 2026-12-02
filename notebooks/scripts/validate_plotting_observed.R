@@ -3,10 +3,10 @@
 # bootstrapping, pooling, or modification of the existing cache is performed.
 
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) != 6L) {
+if (length(args) != 5L) {
   stop(paste(
     "Usage: Rscript validate_plotting_observed.R SAMPLE CACHE",
-    "KEY_SPEARMAN KEY_PEARSON SCORE_PARAMS_JSON OUTPUT_CSV"
+    "KEY_SPEARMAN KEY_PEARSON OUTPUT_CSV"
   ))
 }
 
@@ -16,65 +16,35 @@ source("notebooks/scripts/plotting_result_io.R")
 sample_id <- args[1]
 cache <- read_plot_cache(args[2], sample_id)
 key_paths <- c(spearman = args[3], pearson = args[4])
-params <- jsonlite::fromJSON(args[5], simplifyVector = TRUE)
-output <- args[6]
-columns <- params$score_columns
-if (is.null(columns)) {
-  columns <- list(kind = "data_type")
-}
-labels <- params$score_labels
-if (is.null(labels)) {
-  labels <- list()
-}
-comparison <- params$comparison
-if (is.null(comparison)) {
-  comparison <- "FuIP-Ray"
-}
+output <- args[5]
 tolerance <- cache$params$observed_tolerance
-if (is.null(tolerance)) {
-  tolerance <- 1e-6
-}
 stopifnot(length(tolerance) == 1L, is.finite(tolerance), tolerance >= 0)
 
-# Four fields are compared, not only H. Missing or malformed source data is
-# recorded as unverified; disagreement is recorded as mismatch. The validation
-# does not gate figure production, but neither status is a scientific pass.
+# Compare the exact version-2 cache fields with the original CSV fields.
+# A malformed or missing CSV is an error, not an unverified fallback.
 validate_metric <- function(metric, path) {
-  observed <- score_table(
-    need_object(cache$alignments[[metric]], "scores_observed"),
-    comparison = comparison
+  observed <- validate_score_table(
+    need_object(cache$alignments[[metric]], "scores_observed")
   )
   stopifnot(nrow(observed) == 1L)
+  saved <- read_sample_scores(
+    path = path,
+    sample_id = sample_id,
+    metric = metric,
+    kinds = "observed"
+  )$observed
   fields <- c("H", "early", "middle", "late")
   reconstructed <- unlist(observed[fields], use.names = FALSE)
-  saved <- tryCatch(
-    read_sample_scores(
-      path = path,
-      kinds = "observed",
-      comparison = comparison,
-      require_stages = TRUE,
-      columns = columns,
-      labels = labels
-    )$observed,
-    error = function(e) e
-  )
-
-  if (inherits(saved, "error")) {
-    reference <- rep(NA_real_, length(fields))
-    status <- "unverified"
-    detail <- conditionMessage(saved)
+  reference <- unlist(saved[fields], use.names = FALSE)
+  status <- if (all(abs(reconstructed - reference) <= tolerance)) {
+    "matched"
   } else {
-    reference <- unlist(saved[fields], use.names = FALSE)
-    status <- if (all(abs(reconstructed - reference) <= tolerance)) {
-      "matched"
-    } else {
-      "mismatch"
-    }
-    detail <- if (status == "matched") {
-      "H and all three stage means match"
-    } else {
-      "At least one observed field differs from the original saved result"
-    }
+    "mismatch"
+  }
+  detail <- if (status == "matched") {
+    "H and all three stage means match"
+  } else {
+    "At least one observed field differs from the original saved result"
   }
 
   if (status != "matched") {

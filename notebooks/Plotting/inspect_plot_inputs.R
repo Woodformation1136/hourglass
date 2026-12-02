@@ -7,7 +7,9 @@ paths <- c(
   "outputs/Hourglass-intra/Intra-species-hourglass/summary.csv",
   "outputs/Hourglass-intra/Intra-species-hourglass/joint_null.csv",
   "outputs/Hourglass-Qi/summary.csv",
-  "outputs/Hourglass-Qi/joint_null.csv"
+  "outputs/Hourglass-Qi/joint_null.csv",
+  "outputs/Hourglass-intra/Intra-species-hourglass/species_metric_effects.csv",
+  "outputs/Hourglass-Qi/qi_metric_effects.csv"
 )
 for (path in paths) {
   cat("\n", path, "\n", sep = "")
@@ -19,8 +21,8 @@ for (path in paths) {
   cat("  Rows: ", nrow(x), "\n", sep = "")
   cat("  Headers: ", paste(names(x), collapse = ", "), "\n", sep = "")
   for (column in intersect(
-    c("species", "metric", "comparison", "data_type", "type", "kind", "resampling",
-      "permutation", "replicate_type", "resample_type", "test_type", "draw_type"),
+    c("analysis_id", "condition", "species", "metric", "comparison",
+      "data_type", "ci_scope"),
     names(x)
   )) {
     values <- unique(x[[column]])

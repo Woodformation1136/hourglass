@@ -172,6 +172,65 @@ save_panel_svg <- function(filename, p, size = 3, include_strips = FALSE) {
   save_svg(filename, g, dims[1], dims[2])
 }
 
+# Stack the bootstrap histogram and its interval without stretching either
+# panel. The gtables provide a shared x position and have no patchwork-level
+# background. Only the outer SVG canvas grows to accommodate axes and margins.
+save_bootstrap_pair_svg <- function(
+  filename,
+  histogram,
+  interval,
+  panel_size = 3,
+  interval_height = 0.8
+) {
+  assert_plot_output(filename)
+  stopifnot(
+    is.finite(panel_size), panel_size > 0,
+    is.finite(interval_height), interval_height > 0
+  )
+  tmp <- tempfile(fileext = ".svg")
+  open_svg(tmp, 6, 6)
+  on.exit(unlink(tmp), add = TRUE)
+  dims <- tryCatch({
+    top <- fix_square(
+      histogram + theme(
+        axis.text.x = element_blank(),
+        axis.ticks.x = element_blank(),
+        axis.title.x = element_blank()
+      ),
+      panel_size
+    )
+    bottom <- fix_square(interval, panel_size)
+    top_panel <- top$layout[top$layout$name == "panel", , drop = FALSE]
+    bottom_panel <- bottom$layout[bottom$layout$name == "panel", , drop = FALSE]
+    if (nrow(top_panel) != 1L || nrow(bottom_panel) != 1L ||
+        length(top$widths) != length(bottom$widths) ||
+        top_panel$l != bottom_panel$l || top_panel$r != bottom_panel$r) {
+      stop("Bootstrap pair requires two single panels with matching columns")
+    }
+    bottom$heights[bottom_panel$t] <- grid::unit(interval_height, "cm")
+    # Column-wise maximum widths align both panels, including the wider
+    # histogram y axis; the common data-panel width remains panel_size.
+    g <- rbind(top, bottom, size = "max")
+    panels <- g$layout[g$layout$name == "panel", , drop = FALSE]
+    panels <- panels[order(panels$t), , drop = FALSE]
+    widths <- grid::convertWidth(g$widths[panels$l], "cm", valueOnly = TRUE)
+    heights <- grid::convertHeight(g$heights[panels$t], "cm", valueOnly = TRUE)
+    if (nrow(panels) != 2L || any(abs(widths - panel_size) > 1e-6) ||
+        any(abs(heights - c(panel_size, interval_height)) > 1e-6)) {
+      stop("Bootstrap pair panel dimensions changed during assembly")
+    }
+    c(
+      grid::convertWidth(sum(g$widths), "inches", valueOnly = TRUE),
+      grid::convertHeight(sum(g$heights), "inches", valueOnly = TRUE)
+    )
+  }, finally = grDevices::dev.off())
+  if (any(!is.finite(dims)) || any(dims <= 0)) {
+    stop("Bootstrap pair measurement failed")
+  }
+  save_svg(filename, g, dims[1], dims[2])
+  invisible(g)
+}
+
 shared_h_limits <- function(values) {
   if (!length(values) || any(!is.finite(values))) {
     stop("Non-finite or missing H values")

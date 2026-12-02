@@ -6,12 +6,6 @@ params:
   plot_set: core
   path_observed_cache: outputs/Plotting/observed_cache/ptr_tenx_batch1/observed_plotting.rds
   path_key_data: outputs/Hourglass/Intra-species-hourglass/ptr_tenx_batch1/spearman/ptr_tenx_batch1-spearman-key_data.csv
-  path_observed_scores: ""
-  path_permutation_scores: ""
-  path_bootstrap_scores: ""
-  comparison: FuIP-Ray
-  score_columns: !r list()
-  score_labels: !r list()
   ci_level: 0.90
 output:
   html_document:
@@ -218,42 +212,17 @@ p_aligned_similarity1
 
 ## Read saved per-sample test outputs (4 PM)
 
-Both statistical targets read `*-key_data.csv`. If a particular replicate
-class was exported to a separate CSV, its explicit path can be supplied.
-The H-only target does not require the E/M/L columns. Missing replicate
-classes or missing stage means fail only the relevant statistical target;
-there is no fallback to permutation or bootstrap calculations.
+Both statistical targets read the exact `*-key_data.csv` schema written by
+`Intra-species-hourglass.Rmd`. The sample is Ptr n1, the metric is Spearman,
+and the comparison is `FuIP-Ray`. No separate score files or alternative column
+names are accepted. Missing or invalid saved results stop the plotting job.
 
 ```{r read-saved-scores, eval=params$plot_set %in% c("statistics", "stages")}
-kinds <- c("observed", "permutation", "bootstrap")
-separate_paths <- c(
-  observed = params$path_observed_scores,
-  permutation = params$path_permutation_scores,
-  bootstrap = params$path_bootstrap_scores
+scores <- read_sample_scores(
+  path = params$path_key_data,
+  sample_id = params$sample_id,
+  metric = "spearman"
 )
-require_stages <- params$plot_set == "stages"
-from_key <- kinds[!nzchar(separate_paths[kinds])]
-scores <- list()
-if (length(from_key)) {
-  scores <- read_sample_scores(
-    params$path_key_data,
-    kinds = from_key,
-    comparison = params$comparison,
-    require_stages = require_stages,
-    columns = params$score_columns,
-    labels = params$score_labels
-  )
-}
-for (kind in setdiff(kinds, from_key)) {
-  scores[[kind]] <- read_separate_scores(
-    separate_paths[[kind]],
-    kind,
-    params$comparison,
-    require_stages,
-    params$score_columns,
-    params$score_labels
-  )
-}
 scores_observed <- scores$observed
 scores_permutation <- scores$permutation
 scores_bootstrap <- scores$bootstrap
@@ -267,11 +236,15 @@ obs_H <- scores_observed$H
 q <- (1 - params$ci_level) / 2
 # Quantile of existing bootstrap scores, NOT a new bootstrap.
 boot_CI <- unname(quantile(scores_bootstrap$H, c(q, 1 - q)))
-limits <- shared_h_limits(c(
-  obs_H,
-  scores_permutation$H,
-  scores_bootstrap$H,
-  boot_CI
+perm_limits <- shared_h_limits(c(obs_H, scores_permutation$H))
+
+# Use the full saved bootstrap distribution, including the observed H and CI.
+# Pad its range before rounding to convenient axis endpoints.
+boot_range <- range(c(obs_H, scores_bootstrap$H, boot_CI))
+boot_padding <- diff(boot_range) * 0.05
+boot_limits <- range(pretty(
+  boot_range + c(-boot_padding, boot_padding),
+  n = 4
 ))
 write_plot_csv(
   data.frame(
@@ -283,19 +256,21 @@ write_plot_csv(
     ci_level = params$ci_level,
     n_permutation = nrow(scores_permutation),
     n_bootstrap = nrow(scores_bootstrap),
-    x_min = limits[1],
-    x_max = limits[2]
+    x_min = perm_limits[1],
+    x_max = perm_limits[2],
+    bootstrap_x_min = boot_limits[1],
+    bootstrap_x_max = boot_limits[2]
   ),
   file.path(params$path_output, "Ptr1_observed_H.csv")
 )
 
 p_perm_H <- plot_h_distribution(
-  scores_permutation, obs_H, "spearman", "permutation", limits
+  scores_permutation, obs_H, "spearman", "permutation", perm_limits
 )
 p_boot_H <- plot_h_distribution(
-  scores_bootstrap, obs_H, "spearman", "bootstrap", limits
+  scores_bootstrap, obs_H, "spearman", "bootstrap", boot_limits, bins = 40
 )
-p_boot_interval <- plot_h_interval(obs_H, boot_CI, "spearman", limits)
+p_boot_interval <- plot_h_interval(obs_H, boot_CI, "spearman", boot_limits)
 save_panel_svg(file.path(params$path_output, "Ptr1_permutation_H.svg"), p_perm_H, 3)
 save_panel_svg(file.path(params$path_output, "Ptr1_bootstrap_H.svg"), p_boot_H, 3)
 save_panel_svg(
@@ -303,21 +278,18 @@ save_panel_svg(
   p_boot_interval,
   3
 )
-p_boot_H_pair <- (
-  p_boot_H + theme(
-    axis.text.x = element_blank(),
-    axis.ticks.x = element_blank(),
-    axis.title.x = element_blank()
-  )
-) / p_boot_interval + plot_layout(heights = c(3, 0.8))
-save_svg_cm(
+# Reuse the same plots and bootstrap limits; only their assembly changes.
+# Keep the histogram panel 3 x 3 cm, with a 3 x 0.8 cm interval below it.
+p_boot_H_pair <- save_bootstrap_pair_svg(
   file.path(params$path_output, "Ptr1_bootstrap_H_and_interval.svg"),
-  p_boot_H_pair,
-  5.0,
-  5.2
+  histogram = p_boot_H,
+  interval = p_boot_interval,
+  panel_size = 3,
+  interval_height = 0.8
 )
 p_perm_H
-p_boot_H_pair
+grid::grid.newpage()
+grid::grid.draw(p_boot_H_pair)
 ```
 
 ### Stage-specific profiles

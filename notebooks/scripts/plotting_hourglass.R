@@ -63,6 +63,10 @@ plot_aligned_similarity <- function(paths, middle, n_bins) {
 # Ptr n1 experimental layouts -------------------------------------------------
 
 plot_dtw_path <- function(similarity, aligned, metric) {
+  # About 1.5x the visible overlay in the supplied 4 PM PPT, not 1.5x
+  # the old ggplot parameters. Keep this calibration local to the DTW plot.
+  dtw_linewidth <- 0.50
+  dtw_pointsize <- 1.10
   # The caller transposes calculate_similarity(pb_L1, pb_L2).
   similarity <- as.matrix(similarity)
   a <- aligned
@@ -90,14 +94,15 @@ plot_dtw_path <- function(similarity, aligned, metric) {
       aes(L2_i, L1_i),
       inherit.aes = FALSE,
       colour = metric_colors[[metric]],
-      linewidth = 1 * 1.5
+      linewidth = dtw_linewidth
     ) +
     geom_point(
       data = a,
       aes(L2_i, L1_i),
       inherit.aes = FALSE,
       colour = metric_colors[[metric]],
-      size = sz_point
+      size = dtw_pointsize,
+      stroke = 0
     ) +
     scale_x_continuous(
       breaks = seq_len(ncol(similarity)),
@@ -188,6 +193,11 @@ stage_long <- function(d) {
 
 plot_stage_summary <- function(observed, draws, metric, type, level = 0.90) {
   stopifnot(nrow(observed) == 1L, level > 0, level < 1)
+  # Calibrated to the stage plots as placed in Figures_20261201_4PM.pptx.
+  # Target approximately 1.5x their visible line width and dot diameter.
+  # Keep these local: other plot types have different reference sizes.
+  stage_linewidth <- 0.28
+  stage_pointsize <- 1.2
   d <- stage_long(draws)
   q <- c((1 - level) / 2, (1 + level) / 2)
   s <- do.call(rbind, lapply(split(d$similarity, d$stage), function(v) {
@@ -203,24 +213,28 @@ plot_stage_summary <- function(observed, draws, metric, type, level = 0.90) {
   draw_col <- if (type == "permutation") col_permutation else col_bootstrap
   ggplot(s, aes(stage, mean)) +
     geom_ribbon(aes(ymin = low, ymax = high), fill = col_grid, colour = NA) +
-    geom_line(colour = draw_col, linewidth = lw_line) +
-    geom_point(colour = draw_col, size = sz_point) +
+    geom_line(colour = draw_col, linewidth = stage_linewidth) +
+    geom_point(colour = draw_col, size = stage_pointsize, stroke = 0) +
     geom_line(
       data = o,
       aes(i, similarity),
       inherit.aes = FALSE,
       colour = metric_colors[[metric]],
-      linewidth = lw_line
+      linewidth = stage_linewidth
     ) +
     geom_point(
       data = o,
       aes(i, similarity),
       inherit.aes = FALSE,
       colour = metric_colors[[metric]],
-      size = sz_point
+      size = stage_pointsize,
+      stroke = 0
     ) +
     scale_x_continuous(breaks = 1:3, labels = c("Early", "Middle", "Late")) +
     theme_panel3cm("major") +
+    # Space outside the fixed 3-cm panel for the long vertical title and
+    # the end labels. Do not shrink the panel or the label text to fit.
+    theme(plot.margin = margin(14, 12, 10, 4, unit = "pt")) +
     labs(x = "Developmental stage", y = "Mean transcriptomic similarity")
 }
 
@@ -236,6 +250,8 @@ plot_h_distribution <- function(draws, observed_H, metric, type, limits, bins = 
     coord_cartesian(xlim = limits, expand = FALSE) +
     scale_x_continuous(breaks = scales::breaks_pretty(n = 4)) +
     theme_panel3cm("major") +
+    # Endpoint tick labels extend beyond the panel when expansion is zero.
+    theme(plot.margin = margin(4, 12, 4, 4, unit = "pt")) +
     labs(x = "Hourglass score (H)", y = "Replicates")
 }
 
@@ -261,7 +277,8 @@ plot_h_interval <- function(observed_H, interval, metric, limits) {
       axis.text.y = element_blank(),
       axis.ticks.y = element_blank(),
       panel.grid.major.y = element_blank(),
-      axis.title.y = element_blank()
+      axis.title.y = element_blank(),
+      plot.margin = margin(4, 12, 4, 4, unit = "pt")
     ) +
     labs(x = "Hourglass score (H)", y = NULL)
 }
@@ -277,15 +294,24 @@ pooled_theme <- function() {
       axis.ticks.length = grid::unit(0.65, "mm"),
       axis.line = element_line(linewidth = 0.25),
       axis.ticks = element_line(linewidth = 0.25),
-      plot.margin = margin(1.5, 2.5, 1.5, 1.5),
-      panel.grid.major.x = element_line(colour = col_grid, linewidth = 0.2),
+      # Reserve room for the endpoint tick label, not just its tick mark.
+      plot.margin = margin(1.5, 6, 1.5, 1.5),
+      panel.grid.major.x = element_blank(),
       panel.grid.minor = element_blank()
     )
 }
 
 pooled_h_scale <- function(limits) {
   step <- max(0.1, ceiling(diff(limits) / 7 * 10) / 10)
-  breaks <- seq(ceiling((limits[1] - 1e-8) / step) * step, limits[2] + 1e-8, by = step)
+  breaks <- seq(
+    ceiling((limits[1] - 1e-8) / step) * step,
+    limits[2] + 1e-8,
+    by = step
+  )
+  # seq() can put 0.3 just above the upper limit, causing scale censoring.
+  # Keep the exact endpoints and round only the display tick positions.
+  breaks <- sort(unique(c(limits, round(breaks, digits = 10))))
+  breaks <- breaks[breaks >= limits[1] & breaks <= limits[2]]
   scale_x_continuous(
     limits = limits,
     breaks = breaks,
@@ -320,6 +346,7 @@ plot_pooled_permutation <- function(draws, summary, limits) {
     )
   }))
   summary$row <- match(summary$metric, lev)
+  summary$p_annotation <- sprintf("P = %.3g", summary$p_value)
   ggplot(density_data, aes(H, group = metric)) +
     geom_ribbon(
       aes(ymin = row - 0.35, ymax = row - 0.35 + y),
@@ -336,6 +363,18 @@ plot_pooled_permutation <- function(draws, summary, limits) {
       ),
       inherit.aes = FALSE,
       linewidth = lw_line
+    ) +
+    geom_text(
+      data = summary,
+      aes(
+        x = limits[2] - 0.02 * diff(limits),
+        y = row + 0.10,
+        label = p_annotation
+      ),
+      inherit.aes = FALSE,
+      hjust = 1,
+      size = 2,
+      colour = "black"
     ) +
     scale_colour_manual(values = metric_colors, guide = "none") +
     pooled_h_scale(limits) +

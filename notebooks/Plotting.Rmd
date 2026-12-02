@@ -42,9 +42,9 @@ merged_obj <- readRDS(params$path_merged)
 if (!all(c("orig.ident", "cell_label") %in% colnames(merged_obj[[]]))) {
   stop("Missing label or sample metadata")
 }
-# batch1 = n1, batch2 = n2, tsv1..5 = n3..7.
+# batch1 = 1, batch2 = 2, tsv1..5 = 3..7.
 merged_obj$new_names <- name_mapping_ptr_only(as.character(merged_obj$orig.ident))
-# Discrete y levels run bottom to top, so use 7:1 for top-to-bottom n1..n7.
+# Discrete y levels run bottom to top, so use 7:1 for top-to-bottom 1..7.
 merged_obj$new_names <- factor(merged_obj$new_names, levels = as.character(7:1))
 merged_obj$cell_label <- factor(
   merged_obj$cell_label,
@@ -57,9 +57,9 @@ if (!length(cell_keep)) {
   stop("No labeled Ptr cells after filtering")
 }
 merged_obj <- subset(merged_obj, cells = cell_keep)
-merged_obj$group_by <- paste(merged_obj$cell_label, paste0("n", merged_obj$new_names))
+merged_obj$group_by <- paste(merged_obj$cell_label, merged_obj$new_names)
 group_levels <- unlist(lapply(levels(merged_obj$cell_label), function(x) {
-  paste(x, paste0("n", 7:1))
+  paste(x, 7:1)
 }))
 merged_obj$group_by <- droplevels(factor(merged_obj$group_by, levels = group_levels))
 ```

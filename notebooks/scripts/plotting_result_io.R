@@ -53,169 +53,95 @@ get_stage_bins <- function(x, n_bins) {
   m
 }
 
-# Column aliases are intentionally explicit; do not select an arbitrary column
-# if several match. Set an override to the exact header in that situation.
-normalize_header <- function(x) {
-  gsub("[^a-z0-9]", "", tolower(x))
-}
-
-resolve_column <- function(x, aliases, field, override = NULL,
-                           required = TRUE) {
-  if (!is.null(override)) {
-    found <- intersect(names(x), override)
-  } else {
-    found <- names(x)[normalize_header(names(x)) %in%
-                        normalize_header(aliases)]
+# The source analysis exports Early, Middle, Late and H. The plotting cache
+# (version 2) stores the same values under H, early, middle and late.
+# These are two explicitly defined formats, not interchangeable CSV headers.
+validate_score_table <- function(x) {
+  fields <- c("H", "early", "middle", "late")
+  if (!is.data.frame(x) || !all(fields %in% names(x)) || !nrow(x)) {
+    stop("Expected a plotting score table with H, early, middle and late")
   }
-  if (!length(found) && !required && is.null(override)) {
-    return(NULL)
+  x <- x[, fields, drop = FALSE]
+  valid <- vapply(x, function(v) is.numeric(v) && all(is.finite(v)), logical(1))
+  if (!all(valid)) {
+    stop("Invalid score columns: ", paste(fields[!valid], collapse = ", "))
   }
-  if (length(found) != 1L) {
-    stop(
-      "Expected one column for '", field, "'; matched: ",
-      paste(found, collapse = ", "),
-      ". Available columns: ", paste(names(x), collapse = ", "),
-      ". Set an explicit column mapping if necessary."
-    )
-  }
-  found
-}
-
-get_column <- function(x, aliases, field, mapping = list(),
-                       required = TRUE, numeric = FALSE) {
-  col <- resolve_column(x, aliases, field, mapping[[field]], required)
-  if (is.null(col)) {
-    return(NULL)
-  }
-  y <- x[[col]]
-  if (numeric && (!is.numeric(y) || any(!is.finite(y)))) {
-    stop("Non-finite or non-numeric values in column: ", col)
-  }
-  y
-}
-
-select_comparison <- function(x, comparison = "FuIP-Ray") {
-  if ("comparison" %in% names(x)) {
-    x <- x[!is.na(x$comparison) & x$comparison == comparison, , drop = FALSE]
-  }
-  if (!nrow(x)) {
-    stop("No rows for comparison: ", comparison)
+  expected <- pmin(x$middle - x$early, x$middle - x$late)
+  if (any(abs(x$H - expected) > 1e-8)) {
+    stop("H differs from min(Middle - Early, Middle - Late)")
   }
   x
 }
 
-score_aliases <- list(
-  H = c("H", "hourglass_score"),
-  early = c("E", "early", "mean_E", "mean_early", "early_mean"),
-  middle = c("M", "middle", "mean_M", "mean_middle", "middle_mean"),
-  late = c("L", "late", "mean_L", "mean_late", "late_mean")
-)
-
-score_table <- function(x, comparison = "FuIP-Ray", require_stages = TRUE,
-                        columns = list()) {
-  if (is.matrix(x)) {
-    x <- as.data.frame(x)
+score_table <- function(x) {
+  fields <- c("H", "Early", "Middle", "Late")
+  if (!is.data.frame(x) || !all(fields %in% names(x))) {
+    stop("Expected H, Early, Middle and Late from hourglass_score() or key_data.csv")
   }
-  if (!is.data.frame(x)) {
-    stop("Expected a data.frame/matrix of saved scores")
-  }
-  x <- select_comparison(x, comparison)
-  fields <- if (require_stages) names(score_aliases) else "H"
-  out <- as.data.frame(lapply(fields, function(field) {
-    get_column(x, score_aliases[[field]], field, columns, numeric = TRUE)
-  }))
-  names(out) <- fields
-  if (require_stages) {
-    expected <- pmin(out$middle - out$early, out$middle - out$late)
-    if (any(abs(out$H - expected) > 1e-6)) {
-      stop("Saved H is inconsistent with the supplied stage means")
-    }
-  }
-  out
+  out <- x[, fields, drop = FALSE]
+  names(out) <- c("H", "early", "middle", "late")
+  validate_score_table(out)
 }
 
-# The source notebook uses permutation = "Observed". Other row-label formats
-# are not known until the actual key_data.csv is inspected. Recognize explicit
-# words (including numbered labels), or supply an exact label-to-kind mapping.
-classify_replicates <- function(values, labels = list()) {
-  raw <- trimws(as.character(values))
-  v <- tolower(raw)
-  kind <- rep(NA_character_, length(v))
-  kind[!is.na(v) & v %in% c("observed", "obs")] <- "observed"
-  kind[!is.na(v) & grepl("^(permutation|permuted|perm|null)([ _.-]*[0-9]+)?$", v)] <-
-    "permutation"
-  kind[!is.na(v) & grepl("^(bootstrap|bootstrapped|boot|sampling)([ _.-]*[0-9]+)?$", v)] <-
-    "bootstrap"
-  for (group in names(labels)) {
-    if (!group %in% c("observed", "permutation", "bootstrap")) {
-      stop("Unknown replicate type in label mapping: ", group)
-    }
-    kind[!is.na(raw) & raw %in% as.character(labels[[group]])] <- group
-  }
-  kind
-}
-
-get_replicate_type <- function(x, columns, required = TRUE) {
-  if (!is.null(columns$kind)) {
-    return(get_column(x, character(), "kind", columns, required = required))
-  }
-  # Prefer a dedicated type field over a column that might hold replicate IDs.
-  type <- get_column(
-    x,
-    c("type", "kind", "resampling", "replicate_type", "resample_type",
-      "test_type", "draw_type", "resample_kind"),
-    "kind",
-    required = FALSE
-  )
-  if (!is.null(type)) {
-    return(type)
-  }
-  get_column(x, c("permutation", "method"), "kind", required = required)
-}
-
-read_sample_scores <- function(path, kinds = c("observed", "permutation", "bootstrap"),
-                               comparison = "FuIP-Ray", require_stages = TRUE,
-                               columns = list(), labels = list()) {
-  x <- select_comparison(read_required_csv(path), comparison)
-  type <- get_replicate_type(x, columns)
-  kind <- classify_replicates(type, labels)
-  if (anyNA(kind) && any(kinds != "observed")) {
-    stop(
-      "Unrecognized replicate labels in ", path, ": ",
-      paste(head(unique(type[is.na(kind)]), 15), collapse = ", "),
-      ". Configure score_columns$kind and/or score_labels."
+read_sample_scores <- function(path, sample_id, metric,
+                               kinds = c("observed", "permutation", "bootstrap")) {
+  x <- read_required_csv(
+    path,
+    c(
+      "sample_id", "individual_id", "condition", "metric", "comparison",
+      "data_type", "replicate_id", "seed", "Early", "Middle", "Late", "H",
+      "n_permutation", "n_bootstrap_requested", "n_bootstrap_valid",
+      "n_bootstrap_failed"
     )
+  )
+  types <- c("observed", "permutation", "bootstrap")
+  if (!length(kinds) || anyNA(kinds) || !all(kinds %in% types) ||
+      anyDuplicated(kinds)) {
+    stop("Invalid requested data_type")
   }
-  result <- setNames(lapply(kinds, function(k) {
-    selected <- x[!is.na(kind) & kind == k, , drop = FALSE]
-    if (!nrow(selected)) {
-      stop("No saved ", k, " rows in ", path)
+  if (!nrow(x) || !all(x$sample_id %in% sample_id) ||
+      !all(x$individual_id %in% sample_id) || !all(x$metric %in% metric) ||
+      !all(x$condition %in% "control") ||
+      !all(x$comparison %in% "FuIP-Ray")) {
+    stop("Unexpected sample, metric, condition or comparison in ", path)
+  }
+  if (!all(x$data_type %in% types) || anyNA(x$replicate_id) ||
+      anyDuplicated(x$replicate_id)) {
+    stop("Invalid data_type or replicate_id in ", path)
+  }
+  count <- function(column) {
+    v <- unique(x[[column]])
+    if (length(v) != 1L || !is.numeric(v) || !is.finite(v) ||
+        v < 0 || v != floor(v) || v > .Machine$integer.max) {
+      stop("Invalid ", column, " in ", path)
     }
-    score_table(selected, comparison, require_stages, columns)
+    as.integer(v)
+  }
+  result <- setNames(lapply(kinds, function(kind) {
+    d <- x[x$data_type == kind, , drop = FALSE]
+    if (!nrow(d)) {
+      stop("No saved ", kind, " rows in ", path)
+    }
+    if (kind == "observed") {
+      if (nrow(d) != 1L || d$replicate_id != "Observed" || !is.na(d$seed)) {
+        stop("Invalid observed row in ", path)
+      }
+    } else if (kind == "permutation") {
+      n <- count("n_permutation")
+      if (!setequal(d$replicate_id, paste0("Permutation-", seq_len(n))) ||
+          nrow(d) != n) {
+        stop("Incomplete permutation iterations in ", path)
+      }
+    } else {
+      n <- count("n_bootstrap_valid")
+      if (nrow(d) != n ||
+          count("n_bootstrap_requested") != n + count("n_bootstrap_failed") ||
+          !all(d$replicate_id == paste0("Bootstrap-", d$seed))) {
+        stop("Invalid saved bootstrap counts or IDs in ", path)
+      }
+    }
+    score_table(d)
   }), kinds)
-  if ("observed" %in% kinds && nrow(result$observed) != 1L) {
-    stop("Expected exactly one observed row in ", path)
-  }
-  result
-}
-
-# A pre-separated file can be used when key_data contains no type column or
-# when bootstrap results were exported separately. It must contain ONLY that
-# kind of replicate; if a recognizable type column exists, verify it.
-read_separate_scores <- function(path, kind, comparison, require_stages,
-                                 columns = list(), labels = list()) {
-  x <- select_comparison(read_required_csv(path), comparison)
-  type <- get_replicate_type(x, columns, required = FALSE)
-  if (!is.null(type)) {
-    groups <- classify_replicates(type, labels)
-    if (anyNA(groups) || any(groups != kind)) {
-      stop("File contains unverified or mixed replicate types: ", path)
-    }
-  }
-  result <- score_table(x, comparison, require_stages, columns)
-  if (kind == "observed" && nrow(result) != 1L) {
-    stop("Expected exactly one observed row in ", path)
-  }
   result
 }
 
@@ -244,166 +170,178 @@ get_marker_data <- function(x, lineage = c("Ray", "Fusiform")) {
   list(data = d, middle = as.integer(m))
 }
 
-# Compare observed-only reconstruction with saved observed H. H is not enough
-# to prove equality of every bin/DTW path; save the comparison as an audit.
-check_observed_score <- function(path, observed, metric, columns = list(),
-                                 labels = list(), tolerance = 1e-6,
+# Compare the reconstructed scores with the exact observed row in key_data.csv.
+check_observed_score <- function(path, observed, sample_id, metric,
+                                 tolerance = 1e-6,
                                  mismatch = c("error", "warn")) {
   mismatch <- match.arg(mismatch)
-  saved <- tryCatch(
-    read_sample_scores(
-      path, kinds = "observed", require_stages = FALSE,
-      columns = columns, labels = labels
-    )$observed,
-    error = function(e) e
-  )
-  if (inherits(saved, "error")) {
-    warning("Could not verify reconstructed ", metric, ": ",
-            conditionMessage(saved))
-    return(data.frame(
-      metric = metric, source = path, reconstructed_H = observed$H,
-      saved_H = NA_real_, difference = NA_real_, status = "unverified",
-      detail = conditionMessage(saved)
-    ))
-  }
-  # Compare all available stage means too, if the key_data has them.
-  saved_full <- tryCatch(
-    read_sample_scores(
-      path, kinds = "observed", require_stages = TRUE,
-      columns = columns, labels = labels
-    )$observed,
-    error = function(e) NULL
-  )
-  fields <- if (is.null(saved_full)) "H" else names(saved_full)
-  reference <- if (is.null(saved_full)) saved else saved_full
-  delta <- unlist(observed[fields] - reference[fields], use.names = FALSE)
+  observed <- validate_score_table(observed)
+  saved <- read_sample_scores(
+    path = path,
+    sample_id = sample_id,
+    metric = metric,
+    kinds = "observed"
+  )$observed
+  stopifnot(nrow(observed) == 1L)
+  fields <- names(saved)
+  delta <- unlist(observed[fields] - saved[fields], use.names = FALSE)
   ok <- all(abs(delta) <= tolerance)
   if (!ok) {
-    msg <- paste0("Reconstructed ", metric, " differs from saved observed score: ",
-                  paste(fields, signif(delta, 6), collapse = "; "))
+    msg <- paste0(
+      "Reconstructed ", metric, " differs from saved observed scores: ",
+      paste(fields, signif(delta, 6), collapse = "; ")
+    )
     if (mismatch == "error") {
       stop(msg)
     }
     warning(msg)
   }
   data.frame(
-    metric = metric, source = path, reconstructed_H = observed$H,
-    saved_H = saved$H, difference = observed$H - saved$H,
+    metric = metric,
+    source = path,
+    reconstructed_H = observed$H,
+    saved_H = saved$H,
+    difference = observed$H - saved$H,
     status = if (ok) "matched" else "mismatch",
     detail = paste(fields, collapse = ", ")
   )
 }
 
-# Species-level summary and joint-null inputs are already pooled by the main
-# workflow. No sampling, re-pooling or P-value calculation is done here.
-read_pooled_results <- function(path_summary, path_null, qi = FALSE,
-                                summary_columns = list(), null_columns = list(),
-                                ci_level = 0.90) {
-  if (any(grepl("protoplasting[-_](excluded|regressed)",
-                c(path_summary, path_null), ignore.case = TRUE))) {
-    stop("Only unfiltered all-gene results are permitted for this figure")
-  }
-  s <- select_comparison(read_required_csv(path_summary))
-  d <- select_comparison(read_required_csv(path_null))
-  get <- function(x, aliases, field, mapping, required = TRUE, numeric = FALSE) {
-    get_column(x, aliases, field, mapping, required, numeric)
-  }
-  keep_metrics <- function(x, mapping) {
-    metric <- tolower(trimws(get(x, c("metric", "similarity_metric"),
-                                "metric", mapping)))
-    x$plot_metric <- metric
-    x[metric %in% c("spearman", "pearson"), , drop = FALSE]
-  }
-  s <- keep_metrics(s, summary_columns)
-  d <- keep_metrics(d, null_columns)
-  if (!nrow(s) || !nrow(d)) {
-    stop("No saved Pearson/Spearman rows in the pooled input files")
-  }
-  species <- function(x, mapping) {
-    raw <- get(x, c("species", "species_id", "taxon"), "species", mapping,
-               required = !qi)
-    if (qi) {
-      if (!is.null(raw) && length(unique(raw)) != 1L) {
-        stop("Qi input has multiple species/dataset labels; select its pooled rows")
-      }
-      return(rep("Qi", nrow(x)))
-    }
-    lookup <- c(ptr = "Ptr", egr = "Egr", lch = "Lch")
-    unname(lookup[tolower(trimws(raw))])
-  }
-  n <- get(s, c("n", "n_samples", "n_individuals", "n_bioreps", "n_reps",
-                "n_bio", "n_sample", "n_ind", "n_individual"),
-           "n", summary_columns, required = FALSE, numeric = TRUE)
-  level <- get(s, c("ci_level", "confidence_level", "bootstrap_ci_level"),
-               "ci_level", summary_columns, required = FALSE, numeric = TRUE)
-  if (is.null(level)) {
-    message("No confidence-level column in ", path_summary,
-            "; assuming the requested saved 90% percentile interval.")
-    level <- rep(ci_level, nrow(s))
-  }
-  summary <- data.frame(
-    dataset = "all_genes",
-    species = species(s, summary_columns),
-    metric = s$plot_metric,
-    n = if (is.null(n)) NA_real_ else n,
-    observed_mean_H = get(s, c("observed_mean_H", "mean_H_observed", "H_obs_mean",
-                               "observed_H_mean", "H_observed_mean", "H_obs",
-                               "H_observed", "obs_mean_H", "mean_H", "H_mean",
-                               "Hbar_obs", "obs_H", "observed_H", "Hbar_observed"),
-                          "observed_mean_H", summary_columns, numeric = TRUE),
-    p_value = get(s, c("p_value", "p_perm", "p_permutation", "permutation_p",
-                       "p_empirical", "p_emp", "p_joint", "p_value_joint", "p",
-                       "p_perm_joint", "p_joint_perm", "p_perm_one_sided"),
-                  "p_value", summary_columns, numeric = TRUE),
-    lower = get(s, c("lower", "ci_lower", "ci_low", "boot_lower", "boot_low",
-                     "bootstrap_lower", "bootstrap_ci_lower", "boot_ci_low",
-                     "boot_ci_lower", "ci_05", "q05", "H_ci_low", "H_ci_lower",
-                     "boot_q05", "boot_p05", "boot_lo", "CI90_lower", "CI90_low",
-                     "boot_ci_lo", "boot_lower_90", "boot_lo_90", "bootstrap_ci_lo"),
-                "lower", summary_columns, numeric = TRUE),
-    upper = get(s, c("upper", "ci_upper", "ci_high", "boot_upper", "boot_high",
-                     "bootstrap_upper", "bootstrap_ci_upper", "boot_ci_high",
-                     "boot_ci_upper", "ci_95", "q95", "H_ci_high", "H_ci_upper",
-                     "boot_q95", "boot_p95", "boot_hi", "CI90_upper", "CI90_high",
-                     "boot_ci_hi", "boot_upper_90", "boot_hi_90", "bootstrap_ci_hi"),
-                "upper", summary_columns, numeric = TRUE),
-    ci_level = level,
-    summary_source = path_summary,
-    null_source = path_null
+# Read the three tables written by Intra-species-summary.Rmd or
+# Qi-hourglass-summary.Rmd. The metric-effects table contains the original
+# descriptive bootstrap intervals; summary.csv does not contain them.
+read_pooled_results <- function(path_summary, path_null, path_effects,
+                                qi = FALSE) {
+  key_fields <- c("analysis_id", "condition", "species", "metric", "comparison")
+  analysis_id <- "Intra-species-hourglass"
+  comparison <- "FuIP-Ray"
+  species <- c("ptr", "egr", "lch")
+  expected_samples <- list(
+    ptr = c("ptr_tenx_batch1", "ptr_tenx_batch2", paste0("ptr_tenx_tsv", 1:5)),
+    egr = c("egr_tenx_batch1", "egr_nextseq_batch1", "egr_nextseq_batch2"),
+    lch = "lch_tenx_batch1"
   )
-  # joint_null is the exported permutation null; if a type column is present,
-  # select only recognizable permutation rows rather than merging with bootstrap.
-  type <- get(d, c("type", "kind", "resampling", "replicate_type"),
-              "kind", null_columns, required = FALSE)
-  if (!is.null(type)) {
-    k <- classify_replicates(type)
-    if (anyNA(k)) {
-      stop("Unrecognized replicate types in ", path_null)
-    }
-    d <- d[k == "permutation", , drop = FALSE]
+  if (qi) {
+    key_fields <- c(key_fields, "dataset")
+    analysis_id <- "Intra-species-hourglass_Qi"
+    comparison <- "Fusiform-Ray"
+    species <- "ptr"
+    expected_samples <- list(
+      ptr = c("ptr_bmkgene_1-7", "ptr_bmkgene_3-7", "ptr_bmkgene_4-7")
+    )
   }
-  rep_id <- get(d, c("replicate", "replicate_id", "rep", "iteration", "draw",
-                     "permutation_id", "perm_id", "iter", "b", "joint_id"),
-                "replicate", null_columns, required = FALSE)
-  draws <- data.frame(
-    dataset = "all_genes",
-    species = species(d, null_columns),
-    metric = d$plot_metric,
-    H = get(d, c("H", "mean_H", "H_mean", "joint_H", "H_joint", "null_H",
-                 "H_null", "mean_H_null", "joint_mean_H", "H_bar", "H_perm_mean",
-                 "mean_H_perm", "H_perm", "Hbar_null", "Hbar", "Hbar_perm"), "H", null_columns, numeric = TRUE)
+  summary_fields <- c(
+    key_fields, "n_samples", "samples", "mean_H", "p_joint", "p_adjusted",
+    "n_joint_permutation", "n_null_ge_observed", "null_mean_H"
   )
-  if (!is.null(rep_id)) {
-    draws$replicate <- rep_id
-    if (anyNA(rep_id) || anyDuplicated(draws[c("species", "metric", "replicate")])) {
-      stop("Replicate identifiers are not unique in ", path_null)
+  s <- read_required_csv(path_summary, summary_fields)
+  d <- read_required_csv(path_null, c(key_fields, "iteration", "mean_H_null"))
+  e <- read_required_csv(
+    path_effects,
+    c(summary_fields, "ci_lower", "ci_upper", "ci_scope")
+  )
+
+  # Restrict to the exact analysis and labels in the producing notebooks.
+  # Only Jensen-Shannon is deliberately omitted from the requested panels.
+  metrics <- c("spearman", "pearson")
+  select_metrics <- function(x, path) {
+    if (!nrow(x) || !all(x$analysis_id %in% analysis_id) ||
+        !all(x$condition %in% "control") || !all(x$species %in% species) ||
+        !all(x$comparison %in% comparison) ||
+        !all(x$metric %in% c(metrics, "Jensen-Shannon")) ||
+        (qi && !all(x$dataset %in% "ptr_bmkgene"))) {
+      stop("Unexpected analysis metadata in ", path)
+    }
+    x[x$metric %in% metrics, , drop = FALSE]
+  }
+  s <- select_metrics(s, path_summary)
+  d <- select_metrics(d, path_null)
+  e <- select_metrics(e, path_effects)
+  key <- function(x) paste(x$species, x$metric, sep = "/")
+  expected <- expand.grid(species = species, metric = metrics)
+  if (anyDuplicated(key(s)) || anyDuplicated(key(e)) ||
+      !setequal(key(s), key(expected)) || !setequal(key(e), key(expected)) ||
+      !setequal(key(d), key(expected))) {
+    stop("Incomplete or duplicated species/metric results")
+  }
+  e <- e[match(key(s), key(e)), , drop = FALSE]
+  # Both tables contain the same original permutation summary. Compare all
+  # columns used by this reader before accepting the saved interval bounds.
+  if (!isTRUE(all.equal(s[, summary_fields], e[, summary_fields],
+                        tolerance = 1e-10, check.attributes = FALSE))) {
+    stop("Saved metric effects do not match summary.csv: ", path_effects)
+  }
+  for (i in seq_len(nrow(s))) {
+    label <- key(s)[i]
+    ids <- strsplit(s$samples[i], ";", fixed = TRUE)[[1]]
+    wanted <- expected_samples[[s$species[i]]]
+    if (is.na(s$n_samples[i]) || s$n_samples[i] != length(wanted) ||
+        length(ids) != length(wanted) || !setequal(ids, wanted)) {
+      stop("Unexpected sample membership for ", label)
+    }
+    z <- d[key(d) == label, , drop = FALSE]
+    n <- s$n_joint_permutation[i]
+    if (!is.numeric(n) || !is.finite(n) || n < 2 || n != floor(n) ||
+        nrow(z) != n || anyDuplicated(z$iteration) ||
+        !setequal(z$iteration, seq_len(n)) ||
+        !is.numeric(z$mean_H_null) || any(!is.finite(z$mean_H_null))) {
+      stop("Invalid joint permutation iterations for ", label)
+    }
+    if (!is.finite(s$mean_H[i]) || !is.finite(s$null_mean_H[i]) ||
+        abs(mean(z$mean_H_null) - s$null_mean_H[i]) > 1e-10) {
+      stop("Saved joint null differs from summary.csv for ", label)
     }
   }
-  # Ignore other taxa in the intra-species file, not unexpected rows within
-  # Ptr/Egr/Lch or Qi. The notebook validates the complete requested grid.
+  for (column in c("mean_H", "p_joint", "p_adjusted")) {
+    if (!is.numeric(s[[column]]) || any(!is.finite(s[[column]]))) {
+      stop("Invalid ", column, " in ", path_summary)
+    }
+  }
+  if (any(s$p_joint < 0 | s$p_joint > 1) ||
+      any(s$p_adjusted < 0 | s$p_adjusted > 1)) {
+    stop("Invalid saved P values in ", path_summary)
+  }
+  scope <- ifelse(s$n_samples == 1L, "within_sample_only", "hierarchical")
+  if (anyNA(e$ci_scope) || any(e$ci_scope != scope) ||
+      !is.numeric(e$ci_lower) || !is.numeric(e$ci_upper) ||
+      any(!is.finite(e$ci_lower)) || any(!is.finite(e$ci_upper)) ||
+      any(e$ci_lower > e$ci_upper)) {
+    stop("Missing or invalid saved bootstrap intervals in ", path_effects)
+  }
+
+  # Display labels only. Do not rename or reinterpret input CSV columns.
+  species_label <- c(ptr = "Ptr", egr = "Egr", lch = "Lch")
+  if (qi) {
+    species_label <- c(ptr = "Qi")
+  }
   list(
-    summary = summary[!is.na(summary$species), , drop = FALSE],
-    draws = draws[!is.na(draws$species), , drop = FALSE]
+    summary = data.frame(
+      dataset = "all_genes",
+      analysis_id = s$analysis_id,
+      condition = s$condition,
+      species = unname(species_label[s$species]),
+      comparison = s$comparison,
+      metric = s$metric,
+      n = s$n_samples,
+      samples = s$samples,
+      observed_mean_H = s$mean_H,
+      p_value = s$p_joint,
+      p_adjusted = s$p_adjusted,
+      lower = e$ci_lower,
+      upper = e$ci_upper,
+      ci_scope = e$ci_scope,
+      ci_level = 0.90,
+      summary_source = path_summary,
+      null_source = path_null,
+      interval_source = path_effects
+    ),
+    draws = data.frame(
+      dataset = "all_genes",
+      species = unname(species_label[d$species]),
+      metric = d$metric,
+      H = d$mean_H_null,
+      replicate = d$iteration
+    )
   )
 }
 
