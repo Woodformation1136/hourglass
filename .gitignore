@@ -12,3 +12,4 @@ rawdata/*
 *__pycache__*
 .vscode/*
 *archive*
+*patching*
