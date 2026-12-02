@@ -1,0 +1,137 @@
+---
+title: "Plotting"
+author: ""
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: hide
+params:
+  output_dir: test-Hourglass/Plotting
+  path_merged: test/Hourglass/Consensus_cell_labelling_ptr/merged_obj.rds
+  path_marker_dir: test/Hourglass/Consensus_cell_labelling_ptr
+  marker_sets: !r c("Fusiform Early Precursor")
+  low_color: "#F9F9F9"
+---
+
+## Setup
+
+```{r setup}
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+
+source("notebooks/scripts/plotting_helper.R")
+```
+
+## Ptr marker gene expression (6.5 PM)
+
+Use the saved merged object and marker list; do not call FindMarkers or redo
+label transfer. The latest requested low colour `#F9F9F9` is the default;
+set `low_color = "#F2F2F2"` for the earlier alternative. All points are vectors.
+
+```{r output-directory}
+path_ptr_marker_gene <- file.path(params$output_dir, "Ptr_marker_gene")
+make_plot_dir(path_ptr_marker_gene)
+```
+
+```{r merged-object}
+merged_obj <- readRDS(params$path_merged)
+if (!all(c("orig.ident", "cell_label") %in% colnames(merged_obj[[]]))) {
+  stop("Missing label or sample metadata")
+}
+# batch1 = n1, batch2 = n2, tsv1..5 = n3..7.
+merged_obj$new_names <- name_mapping_ptr_only(as.character(merged_obj$orig.ident))
+# Discrete y levels run bottom to top, so use 7:1 for top-to-bottom n1..n7.
+merged_obj$new_names <- factor(merged_obj$new_names, levels = as.character(7:1))
+merged_obj$cell_label <- factor(
+  merged_obj$cell_label,
+  levels = c(fusiform_lineage, ray_lineage)
+)
+cell_keep <- merged_obj[[]] %>%
+  filter(!is.na(cell_label), !is.na(new_names)) %>%
+  rownames()
+if (!length(cell_keep)) {
+  stop("No labeled Ptr cells after filtering")
+}
+merged_obj <- subset(merged_obj, cells = cell_keep)
+merged_obj$group_by <- paste(merged_obj$cell_label, paste0("n", merged_obj$new_names))
+group_levels <- unlist(lapply(levels(merged_obj$cell_label), function(x) {
+  paste(x, paste0("n", 7:1))
+}))
+merged_obj$group_by <- droplevels(factor(merged_obj$group_by, levels = group_levels))
+```
+
+### Marker plots
+
+```{r marker-dotplots}
+marker_abbrev <- c(
+  "Fusiform Early Precursor" = "FuEP",
+  "Ray Precursor" = "RP",
+  "Fusiform Organizer" = "FuO",
+  "Fusiform Intermediate Precursor" = "FuIP",
+  "Ray Organizer" = "RO",
+  "Ray" = "R",
+  "Fiber" = "Fiber",
+  "Vessel" = "Vessel"
+)
+for (marker_set in params$marker_sets) {
+  if (!marker_set %in% names(marker_abbrev)) {
+    stop("Unknown marker set: ", marker_set)
+  }
+  marker_file <- file.path(params$path_marker_dir, paste0(marker_set, ".csv"))
+  marker_features <- unique(read_required_csv(marker_file, "gene")$gene)
+  if (!length(marker_features) || anyNA(marker_features) || any(!nzchar(marker_features))) {
+    stop("Invalid marker list")
+  }
+  missing <- setdiff(marker_features, rownames(merged_obj[["RNA"]]))
+  if (length(missing)) {
+    stop("Missing requested markers in RNA assay: ", paste(missing, collapse = ", "))
+  }
+  p_ptr_marker <- DotPlot(
+    object = merged_obj,
+    assay = "RNA",
+    features = marker_features,
+    group.by = "group_by",
+    scale = TRUE,
+    dot.min = 0,
+    col.min = -2.5,
+    col.max = 2.5
+  ) +
+    scale_color_gradient(
+      low = params$low_color,
+      high = "black",
+      limits = c(-2.5, 2.5),
+      oob = scales::squish,
+      breaks = -2:2
+    ) +
+    scale_y_discrete(limits = levels(merged_obj$group_by), drop = TRUE) +
+    RotatedAxis() +
+    labs(
+      x = NULL,
+      y = NULL,
+      title = NULL,
+      colour = "Scaled average\nexpression",
+      size = "Percent expressed"
+    ) +
+    guides(colour = guide_colourbar(order = 1), size = guide_legend(order = 2)) +
+    theme_transparent() +
+    theme(
+      legend.position = "right",
+      legend.box = "vertical",
+      legend.title = element_text(size = 9),
+      axis.text.y = element_text(colour = "black"),
+      axis.text.x = element_text(colour = "black")
+    )
+  # Original sizing formula, in inches, accommodates long gene identifiers.
+  save_svg(
+    file.path(path_ptr_marker_gene, paste0(marker_abbrev[[marker_set]], ".svg")),
+    p_ptr_marker,
+    width = 6 + length(marker_features) / 3,
+    height = 14
+  )
+  print(p_ptr_marker)
+}
+```

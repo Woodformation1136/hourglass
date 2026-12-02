@@ -1,0 +1,183 @@
+library(ggplot2)
+library(patchwork)
+
+source("notebooks/scripts/plotting_io.R")
+
+# Shared manuscript palette.
+color_palette <- c(
+  "Fiber" = "#FF0000",
+  "Vessel" = "#1F77B4",
+  "Fusiform Early Precursor" = "#61C9A8",
+  "Fusiform Organizer" = "#6362A7",
+  "Ray Organizer" = "#E28413",
+  "Ray Precursor" = "#F3EC5B",
+  "Fusiform Intermediate Precursor" = "#7A4A33",
+  "Ray" = "#FF8F8F",
+  "Tracheid" = "#55A3FF"
+)
+fusiform_lineage <- c(
+  "Fusiform Organizer",
+  "Fusiform Early Precursor",
+  "Fusiform Intermediate Precursor",
+  "Vessel",
+  "Fiber",
+  "Tracheid"
+)
+ray_lineage <- c("Ray Organizer", "Ray Precursor", "Ray")
+metric_colors <- c(spearman = "#00E8FC", pearson = "#A5D8FF")
+metric_labels <- c(spearman = "Spearman", pearson = "Pearson")
+col_highlight <- "#FCFAD6"
+col_grid <- "#E4E4E4"
+col_permutation <- "#8E9B90"
+col_bootstrap <- "#388697"
+lw_line <- 0.5 * 1.5
+sz_point <- 1.5 * 1.5
+
+ptr_samples <- c("ptr_tenx_batch1", "ptr_tenx_batch2", paste0("ptr_tenx_tsv", 1:5))
+sample_names <- c(
+  setNames(paste0("Ptr", 1:7), ptr_samples),
+  egr_nextseq_batch1 = "Egr1",
+  egr_nextseq_batch2 = "Egr2",
+  egr_tenx_batch1 = "Egr3",
+  lch_tenx_batch1 = "Lch1"
+)
+
+name_mapping_ptr_only <- function(name) {
+  unname(setNames(as.character(1:7), ptr_samples)[name])
+}
+
+name_mapping <- function(name) {
+  ans <- unname(sample_names[name])
+  ans[is.na(ans)] <- name[is.na(ans)]
+  ans
+}
+
+# Plot themes -----------------------------------------------------------------
+
+theme_transparent <- function() {
+  theme(
+    plot.background = element_rect(fill = NA, colour = NA),
+    panel.background = element_rect(fill = NA, colour = NA),
+    legend.background = element_rect(fill = NA, colour = NA),
+    legend.box.background = element_rect(fill = NA, colour = NA),
+    legend.key = element_rect(fill = NA, colour = NA)
+  )
+}
+
+theme_panel3cm <- function(grid = c("vertical", "major", "none")) {
+  grid <- match.arg(grid)
+  major_x <- if (grid == "none") element_blank() else {
+    element_line(colour = col_grid, linewidth = 0.3)
+  }
+  major_y <- if (grid == "major") {
+    element_line(colour = col_grid, linewidth = 0.3)
+  } else {
+    element_blank()
+  }
+  theme_bw(base_size = 8) +
+    theme_transparent() +
+    theme(
+      panel.border = element_rect(colour = "black", fill = NA, linewidth = 0.4),
+      panel.grid.major.x = major_x,
+      panel.grid.major.y = major_y,
+      panel.grid.minor = element_blank(),
+      axis.text = element_text(colour = "black", size = 7),
+      axis.title = element_text(size = 8),
+      axis.ticks = element_line(colour = "black", linewidth = 0.3),
+      axis.ticks.length = grid::unit(1.1, "mm"),
+      plot.margin = margin(3, 3, 3, 3),
+      legend.key.size = grid::unit(3, "mm"),
+      legend.text = element_text(size = 7)
+    )
+}
+
+# SVG export ------------------------------------------------------------------
+
+open_svg <- function(filename, width, height) {
+  if (requireNamespace("svglite", quietly = TRUE)) {
+    svglite::svglite(filename, width = width, height = height, bg = "transparent")
+  } else {
+    grDevices::svg(filename, width = width, height = height, bg = "transparent")
+  }
+}
+
+# Width and height are INCHES, as in the original helper.
+save_svg <- function(filename, p, width, height) {
+  assert_plot_output(filename)
+  make_plot_dir(dirname(filename))
+  open_svg(filename, width, height)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  if (inherits(p, c("grob", "gtable", "gTree"))) {
+    grid::grid.draw(p)
+  } else {
+    print(p)
+  }
+  invisible(filename)
+}
+
+save_svg_cm <- function(filename, p, width, height) {
+  save_svg(filename, p, width / 2.54, height / 2.54)
+}
+
+# Set the actual data panel (not the entire SVG) to a square in centimeters.
+# This supports one panel or a vertically stacked, single-column facet.
+fix_square <- function(p, size, include_strips = FALSE) {
+  g <- ggplotGrob(p + theme_transparent())
+  panel <- g$layout[grepl("^panel($|-)", g$layout$name), , drop = FALSE]
+  if (!nrow(panel) || length(unique(panel$l)) != 1L ||
+      any(panel$l != panel$r) || any(panel$t != panel$b)) {
+    stop("fix_square expects one panel or vertically stacked panels")
+  }
+  g$widths[unique(panel$l)] <- grid::unit(size, "cm")
+  panel_rows <- sort(unique(panel$t))
+  top <- min(panel_rows)
+  if (include_strips) {
+    strip_rows <- g$layout$t[grepl("^strip-t", g$layout$name)]
+    if (length(strip_rows)) {
+      top <- min(c(top, strip_rows))
+    }
+  }
+  other_rows <- setdiff(seq.int(top, max(panel_rows)), panel_rows)
+  fixed <- if (length(other_rows)) {
+    grid::convertHeight(sum(g$heights[other_rows]), "cm", valueOnly = TRUE)
+  } else {
+    0
+  }
+  if (fixed >= size) {
+    stop("Facet strips and spacing exceed requested panel height")
+  }
+  g$heights[panel_rows] <- grid::unit(
+    rep((size - fixed) / length(panel_rows), length(panel_rows)),
+    "cm"
+  )
+  g$respect <- FALSE
+  g
+}
+
+save_panel_svg <- function(filename, p, size = 3, include_strips = FALSE) {
+  assert_plot_output(filename)
+  tmp <- tempfile(fileext = ".svg")
+  open_svg(tmp, 6, 6)
+  on.exit(unlink(tmp), add = TRUE)
+  dims <- tryCatch({
+    g <- fix_square(p, size, include_strips = include_strips)
+    c(
+      grid::convertWidth(sum(g$widths), "inches", valueOnly = TRUE),
+      grid::convertHeight(sum(g$heights), "inches", valueOnly = TRUE)
+    )
+  }, finally = grDevices::dev.off())
+  if (any(!is.finite(dims)) || any(dims < size / 2.54 - 1e-6)) {
+    stop("Panel measurement failed")
+  }
+  save_svg(filename, g, dims[1], dims[2])
+}
+
+shared_h_limits <- function(values) {
+  if (!length(values) || any(!is.finite(values))) {
+    stop("Non-finite or missing H values")
+  }
+  c(
+    min(-0.3, floor((min(values) + 1e-10) * 10) / 10),
+    max(0.3, ceiling((max(values) - 1e-10) * 10) / 10)
+  )
+}

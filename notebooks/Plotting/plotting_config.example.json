@@ -1,0 +1,26 @@
+{
+    "plotting_observed_params": {
+        "observed_tolerance": 0.000001,
+        "observed_mismatch": "error"
+    },
+    "plotting_observed_by_sample": {},
+    "plotting_sample_score_params": {
+        "score_columns": {},
+        "score_labels": {},
+        "ci_level": 0.90
+    },
+    "plotting_species_params": {
+        "path_intra_summary": "outputs/Hourglass-intra/Intra-species-hourglass/summary.csv",
+        "path_intra_null": "outputs/Hourglass-intra/Intra-species-hourglass/joint_null.csv",
+        "path_qi_summary": "outputs/Hourglass-Qi/summary.csv",
+        "path_qi_null": "outputs/Hourglass-Qi/joint_null.csv",
+        "intra_summary_columns": {},
+        "intra_null_columns": {},
+        "qi_summary_columns": {},
+        "qi_null_columns": {},
+        "ci_level": 0.90
+    },
+    "plotting_marker_params": {
+        "low_color": "#F9F9F9"
+    }
+}

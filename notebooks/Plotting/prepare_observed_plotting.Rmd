@@ -1,0 +1,340 @@
+---
+title: "Reconstruct observed hourglass plotting data"
+params:
+  sample_id: ptr_tenx_batch1
+  path_10x: ""
+  path_cell_label: outputs/Hourglass/transfer_cell_label/ptr_tenx_batch1/cell_label.csv
+  path_fusiform_middle_markers: test/Hourglass/Consensus_cell_labelling_ptr/Fusiform Early Precursor.csv
+  path_ray_middle_markers: test/Hourglass/Consensus_cell_labelling_ptr/Ray Precursor.csv
+  path_orthogroup: outputs/ortholog_info.csv
+  path_key_spearman: outputs/Hourglass/Intra-species-hourglass/ptr_tenx_batch1/spearman/ptr_tenx_batch1-spearman-key_data.csv
+  path_key_pearson: outputs/Hourglass/Intra-species-hourglass/ptr_tenx_batch1/pearson/ptr_tenx_batch1-pearson-key_data.csv
+  keep_only_transfer_pass: TRUE
+  n_bins: 10
+  window_mid: 3
+  window_dtw: 0.5
+  open.begin: TRUE
+  open.end: TRUE
+  score_columns: !r list()
+  score_labels: !r list()
+  observed_tolerance: 0.000001
+  observed_mismatch: error
+  path_output: test-Hourglass/Plotting/observed_cache/ptr_tenx_batch1
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+---
+
+# Observed-only reconstruction
+
+The original RData files contain functions, not observed analysis objects.
+Reconstruct the observed data once per sample using the preprocessing,
+marker definitions, and alignment calls in the supplied plotting notebook.
+Both similarity metrics use the same cells, pseudotime, pseudobulk bins and
+stage definitions, but each has its own DTW alignment.
+
+There are no permutation, bootstrap, parallel-processing, differential
+expression, or enrichment analysis calls in this notebook. All newly saved
+objects are confined to the plotting directory.
+
+## Setup
+
+```{r setup}
+library(Seurat)
+library(slingshot)
+library(sccore)
+library(dtw)
+library(magrittr)
+library(dplyr)
+library(Matrix)
+
+source("notebooks/scripts/plotting_io.R")
+source("notebooks/scripts/plotting_result_io.R")
+# Same function library as the supplied plotting notebook. Do not source
+# the main analysis Rmd or parallel_processing.R.
+source("notebooks/scripts/hourglass_analysis.R")
+
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  VECLIB_MAXIMUM_THREADS = "1"
+)
+make_plot_dir(params$path_output)
+stopifnot(
+  nzchar(params$path_10x),
+  params$n_bins == 10,
+  params$window_mid == 3,
+  is.finite(params$window_dtw),
+  params$window_dtw > 0,
+  is.finite(params$observed_tolerance),
+  params$observed_tolerance >= 0
+)
+params
+```
+
+```{r input-paths}
+path_mtx <- file.path(
+  params$path_10x,
+  "outs/filtered_feature_bc_matrix.h5"
+)
+path_umap <- file.path(
+  params$path_10x,
+  "outs/analysis/umap/2_components/projection.csv"
+)
+required_files <- c(
+  path_mtx,
+  params$path_cell_label,
+  params$path_ray_middle_markers,
+  params$path_fusiform_middle_markers,
+  params$path_orthogroup
+)
+missing_files <- required_files[!file.exists(required_files)]
+if (length(missing_files)) {
+  stop("Missing read-only input: ", paste(missing_files, collapse = ", "))
+}
+
+cluster_levels <- c(
+  "Fiber",
+  "Vessel",
+  "Fusiform Early Precursor",
+  "Fusiform Organizer",
+  "Ray Organizer",
+  "Ray Precursor",
+  "Fusiform Intermediate Precursor",
+  "Ray",
+  "Tracheid"
+)
+lineage_cell_types <- list(
+  Lineage1 = c(
+    "Fusiform Organizer",
+    "Fusiform Early Precursor",
+    "Fusiform Intermediate Precursor"
+  ),
+  Lineage2 = c("Ray Organizer", "Ray Precursor", "Ray")
+)
+```
+
+## Seurat preprocessing
+
+Retain the order of the original notebook: normalize, identify variable genes,
+scale and run PCA before importing transferred labels. Do not substitute a
+new normalization method, variable-gene filter, or PCA seed.
+
+```{r seurat-preprocessing}
+seurat_obj <- CreateSeuratObject(Read10X_h5(path_mtx))
+seurat_obj %<>% NormalizeData
+seurat_obj %<>% FindVariableFeatures
+seurat_obj %<>% ScaleData(., features = VariableFeatures(.))
+seurat_obj %<>% RunPCA(npcs = 30)
+
+if (file.exists(path_umap)) {
+  emb <- read.csv(path_umap)
+  rownames(emb) <- emb$Barcode
+  emb <- as.matrix(emb[, c("UMAP.1", "UMAP.2")])
+  seurat_obj[["umap"]] <- CreateDimReducObject(
+    embeddings = emb,
+    key = "UMAP_",
+    global = TRUE,
+    assay = DefaultAssay(seurat_obj)
+  )
+}
+
+seurat_obj <- import_cell_label(
+  seurat_obj,
+  params$path_cell_label,
+  cluster_levels,
+  isTRUE(params$keep_only_transfer_pass)
+)
+missing_labels <- setdiff(
+  unlist(lineage_cell_types, use.names = FALSE),
+  unique(as.character(seurat_obj$cell_label))
+)
+if (length(missing_labels)) {
+  stop("Missing developmental states: ", paste(missing_labels, collapse = ", "))
+}
+```
+
+## Pseudotime and pseudobulk
+
+```{r pseudotime}
+slingshot_res <- suppressWarnings(
+  slingshot_manual(seurat_obj, lineage_cell_types)
+)
+pseudotime <- slingshot_res$pseudotime
+branch_id <- slingshot_res$branch_id
+```
+
+```{r pseudobulk}
+n_bins <- as.integer(params$n_bins)
+res_L1 <- bin_expression(
+  seurat_obj = seurat_obj,
+  pseudotime_mtx = pseudotime,
+  branch_id = branch_id,
+  lineage = 1,
+  n_bins = n_bins,
+  prefix = "FuIP"
+)
+res_L2 <- bin_expression(
+  seurat_obj = seurat_obj,
+  pseudotime_mtx = pseudotime,
+  branch_id = branch_id,
+  lineage = 2,
+  n_bins = n_bins,
+  prefix = "Ray"
+)
+pb_L1 <- res_L1$Pseudobulk
+pb_L2 <- res_L2$Pseudobulk
+comp_L1 <- res_L1$Composition
+comp_L2 <- res_L2$Composition
+```
+
+## Stage definition and marker profiles
+
+```{r stage-modules}
+ray_mid_markers <- read_required_csv(params$path_ray_middle_markers, "gene")
+fusiform_middle_markers <- read_required_csv(
+  params$path_fusiform_middle_markers,
+  "gene"
+)
+orthogroup <- read_required_csv(params$path_orthogroup)
+
+species_marker <- get_markers(
+  orthogroup,
+  ray_mid_markers$gene,
+  params$sample_id
+)
+species_marker_fu <- get_markers(
+  orthogroup,
+  fusiform_middle_markers$gene,
+  params$sample_id
+)
+modules <- get_middle_module(
+  pb_mat = pb_L2,
+  comp = comp_L2,
+  cell_types = "Ray Precursor",
+  cell_type_marker = species_marker,
+  weight_by_prop = TRUE,
+  n_bins = params$window_mid,
+  norm_func = logcpm
+)
+modules_fu <- get_middle_module(
+  pb_mat = pb_L1,
+  comp = comp_L1,
+  cell_types = "Fusiform Early Precursor",
+  cell_type_marker = species_marker_fu,
+  weight_by_prop = TRUE,
+  n_bins = params$window_mid,
+  norm_func = logcpm
+)
+modules <- get_stage_bins(list(modules = modules), n_bins)
+modules_fu <- get_stage_bins(list(modules = modules_fu), n_bins)
+modules
+modules_fu
+```
+
+```{r marker-profiles}
+make_marker_profile <- function(pb, markers, lineage) {
+  detected <- intersect(rownames(pb), markers)
+  if (!length(detected)) {
+    stop("No detected markers for ", lineage)
+  }
+  data.frame(
+    mean = get_marker_profile(pb, markers),
+    bin = colnames(pb),
+    count = colSums(pb[detected, , drop = FALSE] > 0),
+    lineage = lineage
+  ) %>%
+    mutate(x = sprintf("%s (n = %s)", bin, count))
+}
+
+data_plot <- make_marker_profile(pb_L2, species_marker, "Ray")
+data_plot_fu <- make_marker_profile(pb_L1, species_marker_fu, "Fusiform-Fiber")
+```
+
+## Observed similarity and alignment
+
+```{r observed-alignments}
+# Match the gene selection in the supplied unfiltered plotting notebook.
+genes <- Reduce(intersect, list(rownames(pb_L1), rownames(pb_L2)))
+genes <- intersect(genes, VariableFeatures(seurat_obj))
+if (!length(genes)) {
+  stop("No shared highly variable genes")
+}
+
+metrics <- c("spearman", "pearson")
+alignments <- setNames(vector("list", length(metrics)), metrics)
+audit <- setNames(vector("list", length(metrics)), metrics)
+key_paths <- c(
+  spearman = params$path_key_spearman,
+  pearson = params$path_key_pearson
+)
+for (metric in metrics) {
+  similarity_L1 <- calculate_similarity(
+    pb_L1[genes, , drop = FALSE],
+    pb_L2[genes, , drop = FALSE],
+    metrics = metric,
+    norm_func = logcpm
+  )
+  aligned_L1 <- align_similarity_matrix(
+    similarity = t(similarity_L1),
+    window_size = ceiling(params$window_dtw * max(dim(similarity_L1))),
+    open.begin = params$open.begin,
+    open.end = params$open.end
+  )
+  scores_observed <- as.data.frame(rbind(
+    hourglass_score(aligned_L1$path, modules)
+  ))
+  observed <- score_table(scores_observed)
+  stopifnot(nrow(observed) == 1L)
+  alignments[[metric]] <- list(
+    similarity_L1 = similarity_L1,
+    aligned_L1 = list(path = aligned_L1$path),
+    scores_observed = observed
+  )
+  audit[[metric]] <- check_observed_score(
+    path = key_paths[[metric]],
+    observed = observed,
+    metric = metric,
+    columns = params$score_columns,
+    labels = params$score_labels,
+    tolerance = params$observed_tolerance,
+    mismatch = params$observed_mismatch
+  )
+}
+score_check <- bind_rows(audit)
+score_check
+```
+
+## Save observed plotting cache
+
+The check above compares the reconstructed H (and stage means when available)
+to the original saved observed row. A match is useful evidence, not proof that
+every individual bin is identical. A missing or unreadable comparison is
+explicitly marked `unverified`. A numerical mismatch fails by default.
+
+```{r export-cache}
+umap_data <- NULL
+if ("umap" %in% names(seurat_obj@reductions)) {
+  umap_data <- get_umap_data(list(
+    seurat_obj = seurat_obj,
+    pseudotime = pseudotime
+  ))
+}
+cache <- list(
+  cache_version = 2L,
+  params = params,
+  modules = modules,
+  modules_fu = modules_fu,
+  data_plot = data_plot,
+  data_plot_fu = data_plot_fu,
+  comp_L1 = comp_L1,
+  comp_L2 = comp_L2,
+  umap_data = umap_data,
+  alignments = alignments,
+  score_check = score_check
+)
+write_plot_rds(cache, file.path(params$path_output, "observed_plotting.rds"))
+write_plot_csv(score_check, file.path(params$path_output, "observed_score_check.csv"))
+```

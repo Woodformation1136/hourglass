@@ -1,0 +1,130 @@
+---
+title: "Intra-species hourglass — pooled species plots"
+params:
+  path_intra_summary: outputs/Hourglass-intra/Intra-species-hourglass/summary.csv
+  path_intra_null: outputs/Hourglass-intra/Intra-species-hourglass/joint_null.csv
+  path_qi_summary: outputs/Hourglass-Qi/summary.csv
+  path_qi_null: outputs/Hourglass-Qi/joint_null.csv
+  intra_summary_columns: !r list()
+  intra_null_columns: !r list()
+  qi_summary_columns: !r list()
+  qi_null_columns: !r list()
+  path_output: test-Hourglass/Plotting/species_hourglass
+  ci_level: 0.90
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+    df_print: paged
+---
+
+# Saved species-level results (6 PM)
+
+Read the existing `summary.csv` and `joint_null.csv` produced by
+`intra_species_summary` and `qi_hourglass_summary` in `Hourglass.smk`.
+Use the original, unfiltered run only. No per-sample pooling, bootstrap,
+permutation, or P-value calculation is performed.
+
+```{r setup}
+library(ggplot2)
+library(dplyr)
+
+source("notebooks/scripts/plotting_helper.R")
+source("notebooks/scripts/plotting_result_io.R")
+source("notebooks/scripts/plotting_hourglass.R")
+
+stopifnot(isTRUE(all.equal(params$ci_level, 0.90)))
+make_plot_dir(params$path_output)
+```
+
+## Read and validate saved results
+
+```{r read-pooled-results}
+intra <- read_pooled_results(
+  params$path_intra_summary,
+  params$path_intra_null,
+  qi = FALSE,
+  summary_columns = params$intra_summary_columns,
+  null_columns = params$intra_null_columns,
+  ci_level = params$ci_level
+)
+qi <- read_pooled_results(
+  params$path_qi_summary,
+  params$path_qi_null,
+  qi = TRUE,
+  summary_columns = params$qi_summary_columns,
+  null_columns = params$qi_null_columns,
+  ci_level = params$ci_level
+)
+draws <- bind_rows(intra$draws, qi$draws)
+summary <- bind_rows(intra$summary, qi$summary)
+species_order <- c("Ptr", "Egr", "Lch", "Qi")
+expected <- expand.grid(
+  species = species_order,
+  metric = names(metric_colors),
+  stringsAsFactors = FALSE
+)
+key <- function(x) paste(x$species, x$metric, sep = "/")
+if (!setequal(key(draws), key(expected)) ||
+    !setequal(key(summary), key(expected)) ||
+    anyDuplicated(key(summary))) {
+  stop("Require one saved summary and saved null draws per species/metric")
+}
+if (any(summary$lower > summary$upper) ||
+    any(summary$p_value < 0 | summary$p_value > 1) ||
+    any(abs(summary$ci_level - params$ci_level) > 1e-8)) {
+  stop("Invalid saved summary statistics")
+}
+# Sample count is reported only when the summary exported it. Do not treat
+# overlapping Qi subsets as independent biological individuals.
+known_n <- !is.na(summary$n)
+if (any(summary$n[known_n] < 1 | summary$n[known_n] != floor(summary$n[known_n]))) {
+  stop("Invalid saved sample count")
+}
+expected_n <- c(Ptr = 7, Egr = 3, Lch = 1)
+known <- known_n & summary$species %in% names(expected_n)
+if (any(summary$n[known] != unname(expected_n[summary$species[known]]))) {
+  stop("Ptr/Egr/Lch sample count does not match the requested 7/3/1 figure")
+}
+summary <- summary[match(key(expected), key(summary)), , drop = FALSE]
+limits <- shared_h_limits(c(
+  draws$H,
+  summary$observed_mean_H,
+  summary$lower,
+  summary$upper
+))
+summary$x_min <- limits[1]
+summary$x_max <- limits[2]
+write_plot_csv(summary, file.path(params$path_output, "observed_mean_H.csv"))
+summary
+```
+
+## Species pairs
+
+Each SVG is 6.12 cm wide by 1.88 cm high. Pearson is above Spearman.
+All eight SVGs use the same x-axis limits and tick positions. The bootstrap
+panel displays the already saved 90% percentile interval; report the saved
+permutation P value rather than inventing an additional bootstrap P value.
+
+```{r species-panels}
+for (species in species_order) {
+  d <- draws[draws$species == species, , drop = FALSE]
+  s <- summary[summary$species == species, , drop = FALSE]
+  p_perm <- plot_pooled_permutation(d, s, limits)
+  p_boot <- plot_pooled_bootstrap(s, limits)
+  save_svg_cm(
+    file.path(params$path_output, sprintf("%s_permutation_spearman_pearson.svg", species)),
+    p_perm,
+    6.12,
+    1.88
+  )
+  save_svg_cm(
+    file.path(params$path_output, sprintf("%s_bootstrap_spearman_pearson.svg", species)),
+    p_boot,
+    6.12,
+    1.88
+  )
+  print(p_perm)
+  print(p_boot)
+}
+```
