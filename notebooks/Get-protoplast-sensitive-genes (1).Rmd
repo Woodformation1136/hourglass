@@ -42,6 +42,8 @@ library(purrr)
 library(stringr)
 library(ComplexUpset)
 library(ggplot2)
+library(magrittr)
+library(pheatmap)
 ```
 
 Params
