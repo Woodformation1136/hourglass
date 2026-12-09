@@ -180,6 +180,32 @@ excluded_bc <- c(
     "TTGTAATCCGTACTCG-1",
     "ATGCCGGTTGATGGGA-1"
 )
+sp_xylem$outlier <- Cells(sp_xylem) %in% excluded_bc
+p <- SpatialDimPlot(
+  sp_xylem, 
+  group.by = "outlier",
+  crop = FALSE,
+  pt.size.factor = .7
+) +
+  scale_fill_manual(
+    values = c("white", "#FA2A55")
+  ) +
+  theme(legend.position = "none")
+p
+
+dirout_tmp <- file.path("outputs/notebook/Spatial/Revision")
+dir.create(dirout_tmp)
+ggsave(
+  filename = file.path(
+        dirout_tmp, "spatial_outlier.png"
+    ),
+    width=10,
+    height=8
+)
+```
+
+
+```{r}
 sp_xylem <- subset(sp_xylem, cells = excluded_bc, invert = TRUE)
 xylem_cells <- Cells(sp_xylem)
 SpatialDimPlot(sp_xylem)
