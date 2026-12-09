@@ -1,0 +1,213 @@
+---
+title: "Sample QC summary"
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+params:
+  path_config: config/config.json
+  sample_ids: !r c("ptr_tenx_batch1", "ptr_tenx_batch2", "ptr_tenx_tsv1", "ptr_tenx_tsv2", "ptr_tenx_tsv3", "ptr_tenx_tsv4", "ptr_tenx_tsv5", "egr_nextseq_batch1", "egr_nextseq_batch2", "egr_tenx_batch1", "lch_tenx_batch1")
+  validation_sample_ids: !r c("tar_nextseq_batch1")
+  path_cell_label_dir: outputs/Hourglass/transfer_cell_label
+  path_qi: rawdata/Qi_spatial/stall_fin_cnameChecked.Rdata
+  qi_replicates: !r c("1-7", "3-7", "4-7")
+  path_visium: rawdata/Quanzi_Visium/spaceranger_count_TenX_stemQuanzi2024_v3/outs/filtered_feature_bc_matrix.h5
+  path_summary: outputs/QC_summary/QC_summary.csv
+---
+
+This report summarizes the count matrices used as inputs to the hourglass analyses
+and supporting annotation/spatial analyses. Cell and spot counts refer to the
+available filtered matrices or supplied Qi object, not the original number of
+captured profiles before filtering. Gene detection means a nonzero raw count.
+The protoplasting-excluded analyses reuse these samples and are not counted twice.
+
+## Setup
+
+```{r setup, message=FALSE}
+library(Seurat)
+library(Matrix)
+library(dplyr)
+library(jsonlite)
+
+config <- fromJSON(params$path_config, simplifyVector = FALSE)
+samples <- setNames(config$samples, vapply(config$samples, function(x) x$name, character(1)))
+
+# Cell states defined in the original intra-/inter-species analysis notebooks.
+fusiform_intra <- c("Fusiform Organizer", "Fusiform Early Precursor",
+                    "Fusiform Intermediate Precursor")
+ray_intra <- c("Ray Organizer", "Ray Precursor", "Ray")
+fusiform_inter <- c(fusiform_intra, "Fiber")
+```
+
+```{r helpers}
+read_counts <- function(path) {
+  counts <- Read10X_h5(path)
+  if (is.list(counts)) {
+    if (!"Gene Expression" %in% names(counts)) stop("No Gene Expression matrix: ", path)
+    counts <- counts[["Gene Expression"]]
+  }
+  counts
+}
+
+summarize_counts <- function(counts, sample_id, species, platform, unit, analysis) {
+  umi <- Matrix::colSums(counts)
+  genes <- Matrix::colSums(counts > 0)
+  data.frame(
+    sample_id = sample_id,
+    species = species,
+    platform = platform,
+    unit = unit,
+    analysis = analysis,
+    n_profiles = ncol(counts),
+    total_umi = sum(umi),
+    n_genes_detected = sum(Matrix::rowSums(counts > 0) > 0),
+    mean_umi = mean(umi),
+    median_umi = median(umi),
+    umi_q25 = unname(quantile(umi, 0.25)),
+    umi_q75 = unname(quantile(umi, 0.75)),
+    mean_genes = mean(genes),
+    median_genes = median(genes),
+    genes_q25 = unname(quantile(genes, 0.25)),
+    genes_q75 = unname(quantile(genes, 0.75)),
+    n_label_matched = NA_integer_,
+    n_transfer_pass = NA_integer_,
+    pct_transfer_pass = NA_real_,
+    n_intra_fusiform = NA_integer_,
+    n_intra_ray = NA_integer_,
+    n_inter_fusiform = NA_integer_
+  )
+}
+```
+
+## scRNA-seq samples
+
+```{r scrna-seq}
+qc_sc <- lapply(c(params$sample_ids, params$validation_sample_ids), function(sample_id) {
+  sample <- samples[[sample_id]]
+  path_mtx <- file.path(sample$results_old[["10x"]], "outs/filtered_feature_bc_matrix.h5")
+  counts <- read_counts(path_mtx)
+  is_hourglass <- sample_id %in% params$sample_ids
+  out <- summarize_counts(
+    counts, sample_id, sample$species, sample$platform, "cell",
+    if (is_hourglass) "Intra-/inter-species hourglass" else "Annotation validation"
+  )
+
+  labels <- read.csv(file.path(params$path_cell_label_dir, sample_id, "cell_label.csv"))
+  stopifnot(all(c("Barcode", "cell_label", "transfer_pass") %in% names(labels)),
+            !anyDuplicated(labels$Barcode))
+  idx <- match(colnames(counts), labels$Barcode)
+  pass <- labels$transfer_pass[idx] %in% c(TRUE, 1, "1", "TRUE", "True", "true")
+  cell_label <- labels$cell_label[idx]
+  cell_label[!pass] <- NA_character_
+  out$n_label_matched <- sum(!is.na(idx))
+  out$n_transfer_pass <- sum(pass)
+  out$pct_transfer_pass <- 100 * mean(pass)
+  if (is_hourglass) {
+    out$n_intra_fusiform <- sum(cell_label %in% fusiform_intra)
+    out$n_intra_ray <- sum(cell_label %in% ray_intra)
+    out$n_inter_fusiform <- sum(cell_label %in% fusiform_inter)
+  }
+  out
+}) %>% bind_rows()
+```
+
+## Qi spatial samples
+
+```{r qi}
+qc_qi <- NULL
+if (length(params$qi_replicates)) {
+  # Same object, replicate identifiers and RNA count assay as the Qi analysis.
+  input_env <- new.env(parent = emptyenv())
+  load(params$path_qi, envir = input_env)
+  qi <- input_env$stall_fin
+  rm(input_env)
+  DefaultAssay(qi) <- "RNA"
+  if (inherits(qi[["RNA"]], "Assay5")) {
+    count_layers <- SeuratObject::Layers(qi[["RNA"]], search = "^counts($|\\.)")
+    if (!length(count_layers)) stop("The Qi RNA assay has no counts layer.")
+    if (!identical(count_layers, "counts")) {
+      qi[["RNA"]] <- SeuratObject::JoinLayers(qi[["RNA"]], layers = "counts", new = "counts")
+    }
+  }
+  counts <- GetAssayData(qi, assay = "RNA", layer = "counts")
+  meta <- qi[[]][colnames(counts), , drop = FALSE]
+  stopifnot(all(params$qi_replicates %in% as.character(meta$orig.ident)))
+  qc_qi <- lapply(params$qi_replicates, function(biorep_id) {
+    keep <- which(as.character(meta$orig.ident) == biorep_id)
+    out <- summarize_counts(
+      counts[, keep, drop = FALSE], paste0("ptr_bmkgene_", biorep_id),
+      "ptr", "Qi spatial", "cell", "Intra-species hourglass (Qi)"
+    )
+    cell_label <- sub("_", "", as.character(meta$celltype2[keep]))
+    out$n_intra_fusiform <- sum(cell_label %in% c("FIC", "XMC", "XPC"))
+    out$n_intra_ray <- sum(cell_label %in% c("RIC1", "RIC2", "XRP1", "XRP2", "XRP3"))
+    out
+  }) %>% bind_rows()
+  rm(qi, counts, meta)
+}
+```
+
+## Visium sample
+
+```{r visium}
+qc_visium <- NULL
+if (!is.null(params$path_visium)) {
+  counts <- read_counts(params$path_visium)
+  qc_visium <- summarize_counts(
+    counts, "Quanzi_Visium", "ptr", "10x Visium", "spot", "Spatial validation"
+  )
+  rm(counts)
+}
+```
+
+## Summary table
+
+```{r summary}
+qc <- bind_rows(qc_sc, qc_qi, qc_visium)
+qc %>%
+  select(sample_id, species, platform, unit, analysis, n_profiles, total_umi,
+         n_genes_detected, mean_umi, median_umi, mean_genes, median_genes) %>%
+  knitr::kable(digits = 1, format.args = list(big.mark = ","), col.names = c(
+    "Sample", "Species", "Platform", "Unit", "Analysis", "Profiles", "Total UMIs",
+    "Genes detected in sample", "Mean UMIs", "Median UMIs", "Mean genes", "Median genes"
+  ))
+```
+
+Platform names for our scRNA-seq samples are taken from `config/config.json`
+(`nextseq` denotes the MARS-seq datasets). Mean and median UMIs and genes refer
+to a single cell or spot. The CSV also
+contains the 25th and 75th percentiles for both measures. Visium counts refer to
+all spots in the filtered count matrix, not just the selected xylem region.
+
+## Cell-label confidence and lineage composition
+
+```{r annotation-summary}
+qc %>%
+  filter(unit == "cell") %>%
+  select(sample_id, n_profiles, n_label_matched, n_transfer_pass, pct_transfer_pass,
+         n_intra_fusiform, n_intra_ray, n_inter_fusiform) %>%
+  knitr::kable(digits = 1, col.names = c(
+    "Sample", "Cells", "Matched barcodes", "Transfer pass", "Transfer pass (%)",
+    "Intra: fusiform", "Intra: ray", "Inter: fusiform"
+  ))
+```
+
+For our scRNA-seq data, transfer-pass values are read from the existing cell-label
+CSV, matched by barcode, and the percentage uses all cells in the input matrix
+as denominator. The lineage columns count cells carrying the specified lineage
+labels after the original transfer-pass criterion. These are label-based
+candidate counts, not a reconstruction of the cells assigned to pseudotime bins
+by Slingshot. Qi uses the supplied `celltype2` labels, with no transfer-pass
+criterion. Missing values indicate that a measure is not applicable. The Tar
+sample is included for annotation validation only.
+
+Sequencing reads, mapping rates, organellar fractions, doublet calls, and
+pre-filter cell recovery cannot be established from these inputs alone and are
+not reported. AspWood bulk TPM profiles are outside the cell/spot QC table.
+
+## Export
+
+```{r export}
+dir.create(dirname(params$path_summary), recursive = TRUE, showWarnings = FALSE)
+write.csv(qc, params$path_summary, row.names = FALSE)
+```
