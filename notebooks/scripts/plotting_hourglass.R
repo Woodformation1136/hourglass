@@ -2,7 +2,11 @@
 
 # Observed profiles -----------------------------------------------------------
 
-plot_marker_profile <- function(marker, lineage = "Ray") {
+plot_marker_profile <- function(
+  marker,
+  lineage = "Ray",
+  highlight = col_highlight
+) {
   d <- marker$data
   cell_type <- if (lineage == "Ray") "Ray Precursor" else "Fusiform Early Precursor"
   marker_color <- color_palette[[cell_type]]
@@ -13,7 +17,7 @@ plot_marker_profile <- function(marker, lineage = "Ray") {
       xmax = max(marker$middle) + 0.5,
       ymin = -Inf,
       ymax = Inf,
-      fill = col_highlight
+      fill = highlight
     ) +
     geom_vline(xintercept = d$i, colour = col_grid, linewidth = 0.3) +
     geom_line(colour = marker_color, linewidth = 0.75) +
@@ -29,7 +33,14 @@ plot_marker_profile <- function(marker, lineage = "Ray") {
     labs(x = paste(lineage, "pseudotime bins"), y = "Mean log2(CPM)")
 }
 
-plot_aligned_similarity <- function(paths, middle, n_bins) {
+plot_aligned_similarity <- function(
+  paths,
+  middle,
+  n_bins,
+  bin_labels = sprintf("Ray-%02d", seq_len(n_bins)),
+  x_label = "Ray pseudotime bin",
+  highlight = col_highlight
+) {
   d <- do.call(rbind, paths)
   d$metric <- factor(d$metric, levels = names(metric_colors))
   ggplot(d, aes(L1_i, similarity, colour = metric, group = metric)) +
@@ -39,7 +50,7 @@ plot_aligned_similarity <- function(paths, middle, n_bins) {
       xmax = max(middle) + 0.5,
       ymin = -Inf,
       ymax = Inf,
-      fill = col_highlight
+      fill = highlight
     ) +
     geom_vline(xintercept = seq_len(n_bins), colour = col_grid, linewidth = 0.3) +
     # Preserve path order and all correspondences, including repeated query bins.
@@ -48,7 +59,7 @@ plot_aligned_similarity <- function(paths, middle, n_bins) {
     scale_colour_manual(values = metric_colors, labels = metric_labels, name = NULL) +
     scale_x_continuous(
       breaks = seq_len(n_bins),
-      labels = sprintf("Ray-%02d", seq_len(n_bins)),
+      labels = bin_labels,
       limits = c(0.5, n_bins + 0.5),
       expand = c(0, 0)
     ) +
@@ -57,12 +68,21 @@ plot_aligned_similarity <- function(paths, middle, n_bins) {
       axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1),
       legend.position = if (length(paths) == 1L) "none" else "right"
     ) +
-    labs(x = "Ray pseudotime bin", y = "Transcriptomic similarity")
+    labs(x = x_label, y = "Transcriptomic similarity")
 }
 
 # Ptr n1 experimental layouts -------------------------------------------------
 
-plot_dtw_path <- function(similarity, aligned, metric) {
+plot_dtw_path <- function(
+  similarity,
+  aligned,
+  metric,
+  x_label = "Fusiform reference bin",
+  y_label = "Ray query bin",
+  low_color = "#F2F2F2",
+  tile_border = NA_character_,
+  tile_linewidth = 0.15
+) {
   # About 1.5x the visible overlay in the supplied 4 PM PPT, not 1.5x
   # the old ggplot parameters. Keep this calibration local to the DTW plot.
   dtw_linewidth <- 0.50
@@ -88,7 +108,7 @@ plot_dtw_path <- function(similarity, aligned, metric) {
     ylab <- sprintf("Ray-%02d", seq_len(nrow(similarity)))
   }
   ggplot(d, aes(L2_i, L1_i, fill = similarity)) +
-    geom_tile() +
+    geom_tile(colour = tile_border, linewidth = tile_linewidth) +
     geom_path(
       data = a,
       aes(L2_i, L1_i),
@@ -116,13 +136,19 @@ plot_dtw_path <- function(similarity, aligned, metric) {
       limits = c(nrow(similarity) + 0.5, 0.5),
       expand = c(0, 0)
     ) +
-    scale_fill_gradient(low = "#F2F2F2", high = "black") +
+    scale_fill_gradient(low = low_color, high = "black") +
     theme_panel3cm("none") +
     theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1)) +
-    labs(x = "Fusiform reference bin", y = "Ray query bin", fill = "Similarity")
+    labs(x = x_label, y = y_label, fill = "Similarity")
 }
 
-plot_umap <- function(d, late = NULL) {
+plot_umap <- function(
+  d,
+  late = NULL,
+  na_color = "#E4E4E4",
+  early = "#1C3144",
+  middle = NULL
+) {
   if (!all(c("x", "y", "cell_label", "pseudotime") %in% names(d))) {
     stop("Invalid umap_data")
   }
@@ -133,15 +159,27 @@ plot_umap <- function(d, late = NULL) {
     }
     p <- ggplot(d, aes(x, y, colour = cell_label)) +
       geom_point(size = 0.25, stroke = 0) +
-      scale_colour_manual(values = color_palette, na.value = "#E4E4E4")
+      scale_colour_manual(values = color_palette, na.value = na_color)
   } else {
     if (!any(is.finite(d$pseudotime))) {
       stop("No inferred pseudotime values")
     }
     d <- d[order(d$pseudotime, na.last = FALSE), , drop = FALSE]
     p <- ggplot(d, aes(x, y, colour = pseudotime)) +
-      geom_point(size = 0.25, stroke = 0) +
-      scale_colour_gradient(low = "#1C3144", high = late, na.value = "#E4E4E4")
+      geom_point(size = 0.25, stroke = 0)
+    if (is.null(middle)) {
+      p <- p + scale_colour_gradient(
+        low = early,
+        high = late,
+        na.value = na_color
+      )
+    } else {
+      p <- p + scale_colour_gradientn(
+        colours = c(early, middle, late),
+        values = c(0, 0.5, 1),
+        na.value = na_color
+      )
+    }
   }
   p +
     coord_fixed() +
@@ -191,7 +229,15 @@ stage_long <- function(d) {
   )
 }
 
-plot_stage_summary <- function(observed, draws, metric, type, level = 0.90) {
+plot_stage_summary <- function(
+  observed,
+  draws,
+  metric,
+  type,
+  level = 0.90,
+  center = mean,
+  na.rm = FALSE
+) {
   stopifnot(nrow(observed) == 1L, level > 0, level < 1)
   # Calibrated to the stage plots as placed in Figures_20261201_4PM.pptx.
   # Target approximately 1.5x their visible line width and dot diameter.
@@ -201,8 +247,16 @@ plot_stage_summary <- function(observed, draws, metric, type, level = 0.90) {
   d <- stage_long(draws)
   q <- c((1 - level) / 2, (1 + level) / 2)
   s <- do.call(rbind, lapply(split(d$similarity, d$stage), function(v) {
+    # Inter-species bootstrap summaries omit missing values per stage,
+    # as in the original Inter-species-hourglass.Rmd.
+    if (na.rm) {
+      v <- v[!is.na(v)]
+      if (!length(v)) {
+        stop("No saved bootstrap values for a developmental stage")
+      }
+    }
     data.frame(
-      mean = mean(v),
+      mean = center(v),
       low = unname(quantile(v, q[1])),
       high = unname(quantile(v, q[2]))
     )
@@ -331,7 +385,7 @@ pooled_metric_scale <- function(lev) {
 
 plot_pooled_permutation <- function(draws, summary, limits) {
   # KDE of existing species-mean null draws; no replicate pairing or sampling.
-  lev <- c("spearman", "pearson")
+  lev <- c("pearson", "spearman")
   density_data <- do.call(rbind, lapply(lev, function(m) {
     v <- draws$H[draws$metric == m]
     if (length(v) < 2L || length(unique(v)) < 2L) {
@@ -383,7 +437,7 @@ plot_pooled_permutation <- function(draws, summary, limits) {
 }
 
 plot_pooled_bootstrap <- function(summary, limits) {
-  lev <- c("spearman", "pearson")
+  lev <- c("pearson", "spearman")
   summary$row <- match(summary$metric, lev)
   ggplot(summary, aes(observed_mean_H, row)) +
     geom_segment(

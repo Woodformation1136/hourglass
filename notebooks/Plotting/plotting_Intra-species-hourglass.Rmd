@@ -18,12 +18,16 @@ output:
 
 - `core`: RP marker profile and combined Spearman/Pearson similarity.
 - `example`: Ptr n1 observed UMAP, bin composition and DTW layouts.
+- `pseudotime_dec4`: six three-colour Ptr n1 pseudotime palettes (4 Dec).
+- `pseudotime_dec6`: nine two-colour Ptr n1 pseudotime palettes (6 Dec).
+- `dtw_dec7`: two Ptr n1 Spearman heatmap tile-border alternatives.
+- `dtw_dec9`: selected white-border heatmap with and without axis annotations.
 - `statistics`: Ptr n1 saved permutation/bootstrap H distributions and interval.
 - `stages`: Ptr n1 saved stage-specific permutation/bootstrap profiles.
 
-The first two sets read the observed-only cache created by
-`prepare_observed_plotting.Rmd`. The latter two read the original saved CSVs
-independently of the reconstructed trajectories. No main-analysis RData file
+The core, example, pseudotime and DTW sets read the observed-only cache created by
+`prepare_observed_plotting.Rmd`. The statistical sets read the original saved
+CSVs independently of the reconstructed trajectories. No main-analysis RData file
 is loaded, and no inferential analysis is performed in this notebook.
 
 ## Setup
@@ -38,7 +42,10 @@ source("notebooks/scripts/plotting_result_io.R")
 source("notebooks/scripts/plotting_hourglass.R")
 
 stopifnot(
-  params$plot_set %in% c("core", "example", "statistics", "stages"),
+  params$plot_set %in% c(
+    "core", "example", "pseudotime_dec4", "pseudotime_dec6",
+    "statistics", "stages", "dtw_dec7", "dtw_dec9"
+  ),
   is.finite(params$ci_level),
   params$ci_level > 0,
   params$ci_level < 1
@@ -210,6 +217,144 @@ save_panel_svg(
 p_aligned_similarity1
 ```
 
+## Ptr 1 pseudotime colour alternatives (4 Dec, 5 PM)
+
+Use the existing observed cache and the same UMAP geometry as the original
+example. The three colours are continuous gradient stops at the minimum,
+midpoint and maximum of the pseudotime range, not discrete stage assignments.
+
+```{r pseudotime-dec4, eval=params$plot_set == "pseudotime_dec4"}
+observed <- read_plot_cache(params$path_observed_cache, params$sample_id)
+umap_data <- need_object(observed, "umap_data")
+palettes <- data.frame(
+  early = c("#45062E", "#45062E", "#45062E", "#45062E", "#390099", "#235789"),
+  middle = rep("#7E7F9A", 6),
+  late = c("#235789", "#465C69", "#334139", "#390099", "#45062E", "#45062E")
+)
+
+for (i in seq_len(nrow(palettes))) {
+  palette <- palettes[i, ]
+  p_pt <- plot_umap(
+    umap_data,
+    early = palette$early,
+    middle = palette$middle,
+    late = palette$late
+  )
+  filename <- sprintf(
+    "Ptr1_Pseudotime_%02d_%s_%s_%s.svg",
+    i,
+    substring(palette$early, 2),
+    substring(palette$middle, 2),
+    substring(palette$late, 2)
+  )
+  save_svg_cm(file.path(params$path_output, filename), p_pt, 3.55, 3.55)
+  print(p_pt)
+}
+```
+
+## Ptr 1 pseudotime colour alternatives (6 Dec)
+
+Use the existing Ptr 1 observed cache. Each row of the PPT specifies a
+continuous two-colour gradient: left colour for early pseudotime and right
+colour for late pseudotime. The UMAP geometry and other settings are unchanged.
+
+```{r pseudotime-dec6, eval=params$plot_set == "pseudotime_dec6"}
+observed <- read_plot_cache(params$path_observed_cache, params$sample_id)
+umap_data <- need_object(observed, "umap_data")
+palettes <- data.frame(
+  early = c(
+    "#45062E", "#FFFD82", "#233D4D", "#C0C999", "#ECFEAA",
+    "#DDFFD9", "#08415C", "#F46036", "#984447"
+  ),
+  late = c(
+    "#FEF0F9", "#434371", "#E0CA3C", "#FD96A9", "#36ED2E",
+    "#ECC8AE", "#CC2936", "#2E294E", "#ADD9F4"
+  )
+)
+
+for (i in seq_len(nrow(palettes))) {
+  palette <- palettes[i, ]
+  p_pt <- plot_umap(
+    umap_data,
+    early = palette$early,
+    late = palette$late
+  )
+  filename <- sprintf(
+    "Ptr1_Pseudotime_%02d_%s_%s.svg",
+    i,
+    substring(palette$early, 2),
+    substring(palette$late, 2)
+  )
+  save_svg_cm(file.path(params$path_output, filename), p_pt, 3.55, 3.55)
+  print(p_pt)
+}
+```
+
+## Ptr 1 DTW heatmap alternatives (7 Dec)
+
+Use the same cached Spearman matrix and alignment as the original example.
+Both variants have a pure-white to black similarity scale and differ only
+in their thin tile outlines. Keep the original 3.55-cm panel and cyan path.
+
+```{r dtw-dec7, eval=params$plot_set == "dtw_dec7"}
+observed <- read_plot_cache(params$path_observed_cache, params$sample_id)
+res_spearman <- observed$alignments$spearman
+path_spearman <- get_aligned_path(res_spearman, "spearman")
+for (border in c("#F2F2F2", "#FFFFFF")) {
+  p_path <- plot_dtw_path(
+    t(need_object(res_spearman, "similarity_L1")),
+    path_spearman,
+    "spearman",
+    low_color = "#FFFFFF",
+    tile_border = border,
+    tile_linewidth = 0.15
+  )
+  filename <- sprintf("Ptr1_DTW_spearman_border_%s.svg", substring(border, 2))
+  save_panel_svg(file.path(params$path_output, filename), p_path, 3.55)
+  print(p_path)
+}
+```
+
+## Ptr 1 DTW heatmaps (9 Dec)
+
+Use the selected white-to-black similarity palette and white tile borders.
+Export the same 3.55-cm panel with and without x/y-axis annotations.
+Keep the similarity legend, frame and alignment path in both versions.
+
+```{r dtw-dec9, eval=params$plot_set == "dtw_dec9"}
+observed <- read_plot_cache(params$path_observed_cache, params$sample_id)
+res_spearman <- observed$alignments$spearman
+path_spearman <- get_aligned_path(res_spearman, "spearman")
+p_dtw <- plot_dtw_path(
+  t(need_object(res_spearman, "similarity_L1")),
+  path_spearman,
+  "spearman",
+  low_color = "#FFFFFF",
+  tile_border = "#FFFFFF",
+  tile_linewidth = 0.15
+)
+p_dtw_no_axes <- p_dtw + theme(
+  axis.title.x = element_blank(),
+  axis.title.y = element_blank(),
+  axis.text.x = element_blank(),
+  axis.text.y = element_blank(),
+  axis.ticks.x = element_blank(),
+  axis.ticks.y = element_blank()
+)
+save_panel_svg(
+  file.path(params$path_output, "Ptr1_DTW_spearman_with_axes.svg"),
+  p_dtw,
+  3.55
+)
+save_panel_svg(
+  file.path(params$path_output, "Ptr1_DTW_spearman_without_axes.svg"),
+  p_dtw_no_axes,
+  3.55
+)
+p_dtw
+p_dtw_no_axes
+```
+
 ## Read saved per-sample test outputs (4 PM)
 
 Both statistical targets read the exact `*-key_data.csv` schema written by
@@ -238,14 +383,13 @@ q <- (1 - params$ci_level) / 2
 boot_CI <- unname(quantile(scores_bootstrap$H, c(q, 1 - q)))
 perm_limits <- shared_h_limits(c(obs_H, scores_permutation$H))
 
-# Use the full saved bootstrap distribution, including the observed H and CI.
-# Pad its range before rounding to convenient axis endpoints.
-boot_range <- range(c(obs_H, scores_bootstrap$H, boot_CI))
-boot_padding <- diff(boot_range) * 0.05
-boot_limits <- range(pretty(
-  boot_range + c(-boot_padding, boot_padding),
-  n = 4
-))
+# 3 Dec, 4 PM: zoom the bootstrap plot and interval to the requested range.
+# coord_cartesian() leaves the histogram calculation and saved scores intact.
+boot_limits <- c(-0.1, 0.3)
+if (any(c(obs_H, scores_bootstrap$H, boot_CI) < boot_limits[1] |
+        c(obs_H, scores_bootstrap$H, boot_CI) > boot_limits[2])) {
+  warning("The requested bootstrap x range clips saved values; see the original scores and interval.")
+}
 write_plot_csv(
   data.frame(
     sample = params$sample_id,

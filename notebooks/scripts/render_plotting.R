@@ -9,7 +9,11 @@ allowed <- c(
   "notebooks/Plotting.Rmd",
   "notebooks/Plotting/prepare_observed_plotting.Rmd",
   "notebooks/Plotting/plotting_Intra-species-hourglass.Rmd",
-  "notebooks/Plotting/plotting_Species-hourglass.Rmd"
+  "notebooks/Plotting/plotting_Species-hourglass.Rmd",
+  "notebooks/Plotting/prepare_inter_species_plotting.Rmd",
+  "notebooks/Plotting/plotting_Inter-species-hourglass.Rmd",
+  "notebooks/Plotting/plotting_Pooled-hourglass.Rmd",
+  "notebooks/Plotting/plotting_UMAP_dec7.Rmd"
 )
 if (!args[1] %in% allowed) {
   stop("Only plotting notebooks may be rendered by this driver")

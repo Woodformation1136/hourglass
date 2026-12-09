@@ -90,7 +90,7 @@ summary
 
 ## Species pairs
 
-Each SVG is 6.12 cm wide by 1.88 cm high. Pearson is above Spearman.
+Each SVG is 6.12 cm wide by 1.88 cm high. Spearman is above Pearson.
 All eight SVGs use the same x-axis limits and tick positions. The bootstrap
 panel displays the already saved 90% percentile interval; report the saved
 permutation P value rather than inventing an additional bootstrap P value.

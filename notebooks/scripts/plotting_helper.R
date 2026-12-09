@@ -119,16 +119,36 @@ save_svg_cm <- function(filename, p, width, height) {
   save_svg(filename, p, width / 2.54, height / 2.54)
 }
 
-# Set the actual data panel (not the entire SVG) to a square in centimeters.
+# Set the actual data panel (not the entire SVG) dimensions in centimeters.
 # This supports one panel or a vertically stacked, single-column facet.
-fix_square <- function(p, size, include_strips = FALSE) {
+fix_square <- function(p, size, include_strips = FALSE, height = size) {
   g <- ggplotGrob(p + theme_transparent())
   panel <- g$layout[grepl("^panel($|-)", g$layout$name), , drop = FALSE]
   if (!nrow(panel) || length(unique(panel$l)) != 1L ||
       any(panel$l != panel$r) || any(panel$t != panel$b)) {
     stop("fix_square expects one panel or vertically stacked panels")
   }
-  g$widths[unique(panel$l)] <- grid::unit(size, "cm")
+  # The inter-species composition mockup includes the left facet strips
+  # in the requested width, but leaves the numeric y-axis outside it.
+  panel_col <- unique(panel$l)
+  side_cols <- integer()
+  if (include_strips) {
+    left <- g$layout$l[grepl("^strip-l", g$layout$name)]
+    right <- g$layout$r[grepl("^strip-r", g$layout$name)]
+    side_cols <- setdiff(
+      seq.int(min(c(panel_col, left)), max(c(panel_col, right))),
+      panel_col
+    )
+  }
+  side_width <- if (length(side_cols)) {
+    grid::convertWidth(sum(g$widths[side_cols]), "cm", valueOnly = TRUE)
+  } else {
+    0
+  }
+  if (side_width >= size) {
+    stop("Facet strips and spacing exceed requested panel width")
+  }
+  g$widths[panel_col] <- grid::unit(size - side_width, "cm")
   panel_rows <- sort(unique(panel$t))
   top <- min(panel_rows)
   if (include_strips) {
@@ -143,30 +163,36 @@ fix_square <- function(p, size, include_strips = FALSE) {
   } else {
     0
   }
-  if (fixed >= size) {
+  if (fixed >= height) {
     stop("Facet strips and spacing exceed requested panel height")
   }
   g$heights[panel_rows] <- grid::unit(
-    rep((size - fixed) / length(panel_rows), length(panel_rows)),
+    rep((height - fixed) / length(panel_rows), length(panel_rows)),
     "cm"
   )
   g$respect <- FALSE
   g
 }
 
-save_panel_svg <- function(filename, p, size = 3, include_strips = FALSE) {
+save_panel_svg <- function(
+  filename,
+  p,
+  size = 3,
+  include_strips = FALSE,
+  height = size
+) {
   assert_plot_output(filename)
   tmp <- tempfile(fileext = ".svg")
   open_svg(tmp, 6, 6)
   on.exit(unlink(tmp), add = TRUE)
   dims <- tryCatch({
-    g <- fix_square(p, size, include_strips = include_strips)
+    g <- fix_square(p, size, include_strips = include_strips, height = height)
     c(
       grid::convertWidth(sum(g$widths), "inches", valueOnly = TRUE),
       grid::convertHeight(sum(g$heights), "inches", valueOnly = TRUE)
     )
   }, finally = grDevices::dev.off())
-  if (any(!is.finite(dims)) || any(dims < size / 2.54 - 1e-6)) {
+  if (any(!is.finite(dims)) || any(dims < c(size, height) / 2.54 - 1e-6)) {
     stop("Panel measurement failed")
   }
   save_svg(filename, g, dims[1], dims[2])

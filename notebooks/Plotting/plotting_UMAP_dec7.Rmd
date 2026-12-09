@@ -1,0 +1,84 @@
+---
+title: "UMAP colour alternatives — 7 Dec"
+params:
+  path_cache_intra_ptr: outputs/Plotting/observed_cache/ptr_tenx_batch1/observed_plotting.rds
+  path_cache_inter_lch: outputs/Plotting/inter_observed_cache/lch_tenx_batch1/observed_plotting.rds
+  path_cache_inter_ptr: outputs/Plotting/inter_observed_cache/ptr_tenx_batch1/observed_plotting.rds
+  path_output: test-Hourglass/Plotting/Figures_20261207
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+---
+
+The nine figures in `Figures_20261207.pptx` use the existing observed
+plotting caches. Cells outside the requested states are retained at their
+original UMAP coordinates: grey in the cell-type panels and white in the
+pseudotime panels. The pseudotime scale spans the retained finite values;
+reversing the palette does not reverse the pseudotime itself.
+
+```{r setup}
+library(ggplot2)
+source("notebooks/scripts/plotting_helper.R")
+source("notebooks/scripts/plotting_result_io.R")
+source("notebooks/scripts/plotting_hourglass.R")
+source("notebooks/scripts/plotting_inter_hourglass.R")
+
+intra_ptr <- read_plot_cache(params$path_cache_intra_ptr, "ptr_tenx_batch1")
+inter_lch <- readRDS(params$path_cache_inter_lch)
+inter_ptr <- readRDS(params$path_cache_inter_ptr)
+stopifnot(
+  identical(inter_lch$params$sample_id, "lch_tenx_batch1"),
+  identical(inter_ptr$params$sample_id, "ptr_tenx_batch1")
+)
+make_plot_dir(params$path_output)
+
+plot_masked_umaps <- function(d, keep, prefix, size, grey_first = FALSE) {
+  # Modify only the local plotting data, never the saved cache.
+  cluster_data <- d
+  cluster_data$cell_label <- as.character(cluster_data$cell_label)
+  cluster_data$cell_label[!keep] <- NA_character_
+  if (grey_first) {
+    cluster_data <- cluster_data[order(!is.na(cluster_data$cell_label)), , drop = FALSE]
+  }
+  p <- plot_umap(cluster_data, na_color = "#E4E4E4")
+  save_svg_cm(file.path(params$path_output, paste0(prefix, "_UMAP.svg")), p, size, size)
+  print(p)
+
+  # Slingshot's saved pseudotime can be finite outside the requested states.
+  # Mask explicitly by cell label rather than relying on missing pseudotime.
+  d$pseudotime[!keep] <- NA_real_
+  palettes <- list(c("#984447", "#ADD9F4"), c("#ADD9F4", "#984447"))
+  for (palette in palettes) {
+    p <- plot_umap(d, early = palette[1], late = palette[2], na_color = "#FFFFFF")
+    filename <- sprintf("%s_Pseudotime_%s_%s.svg", prefix,
+                        substring(palette[1], 2), substring(palette[2], 2))
+    save_svg_cm(file.path(params$path_output, filename), p, size, size)
+    print(p)
+  }
+}
+```
+
+## Intra-species — Ptr 1
+
+```{r intra-ptr}
+d <- need_object(intra_ptr, "umap_data")
+keep <- !is.na(d$cell_label) & !d$cell_label %in% c("Fiber", "Vessel")
+plot_masked_umaps(d, keep, "Intra_Ptr1", 3.55)
+```
+
+## Inter-species — Lch 1 and Ptr 1
+
+Use the inter-species fusiform-to-fiber trajectory, not the intra-species
+trajectory terminating at FuIP. Keep the four original inter-species states
+(Fusiform Organizer, Fusiform Early Precursor, Fusiform Intermediate
+Precursor and Fiber).
+
+```{r inter-lch-ptr}
+for (x in list(inter_lch, inter_ptr)) {
+  d <- need_object(x, "umap_data")
+  keep <- d$cell_label %in% inter_states
+  prefix <- paste0("Inter_", name_mapping(x$params$sample_id))
+  plot_masked_umaps(d, keep, prefix, 2.5, grey_first = TRUE)
+}
+```

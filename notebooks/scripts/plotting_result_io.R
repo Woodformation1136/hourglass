@@ -210,10 +210,23 @@ check_observed_score <- function(path, observed, sample_id, metric,
 # Read the three tables written by Intra-species-summary.Rmd or
 # Qi-hourglass-summary.Rmd. The metric-effects table contains the original
 # descriptive bootstrap intervals; summary.csv does not contain them.
-read_pooled_results <- function(path_summary, path_null, path_effects,
-                                qi = FALSE) {
+read_pooled_results <- function(
+  path_summary,
+  path_null,
+  path_effects,
+  qi = FALSE,
+  analysis_id = "Intra-species-hourglass"
+) {
+  if (!analysis_id %in% c(
+    "Intra-species-hourglass",
+    "Intra-species-hourglass_protoplasting-excluded"
+  )) {
+    stop("Unexpected analysis_id: ", analysis_id)
+  }
+  if (qi && analysis_id != "Intra-species-hourglass") {
+    stop("No protoplasting-excluded Qi summary is defined in Hourglass.smk")
+  }
   key_fields <- c("analysis_id", "condition", "species", "metric", "comparison")
-  analysis_id <- "Intra-species-hourglass"
   comparison <- "FuIP-Ray"
   species <- c("ptr", "egr", "lch")
   expected_samples <- list(
@@ -314,9 +327,14 @@ read_pooled_results <- function(path_summary, path_null, path_effects,
   if (qi) {
     species_label <- c(ptr = "Qi")
   }
+  dataset <- if (analysis_id == "Intra-species-hourglass_protoplasting-excluded") {
+    "protoplasting_excluded"
+  } else {
+    "all_genes"
+  }
   list(
     summary = data.frame(
-      dataset = "all_genes",
+      dataset = dataset,
       analysis_id = s$analysis_id,
       condition = s$condition,
       species = unname(species_label[s$species]),
@@ -336,7 +354,7 @@ read_pooled_results <- function(path_summary, path_null, path_effects,
       interval_source = path_effects
     ),
     draws = data.frame(
-      dataset = "all_genes",
+      dataset = dataset,
       species = unname(species_label[d$species]),
       metric = d$metric,
       H = d$mean_H_null,
