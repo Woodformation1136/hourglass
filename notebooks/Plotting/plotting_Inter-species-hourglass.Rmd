@@ -8,8 +8,8 @@ params:
   path_cache_2: outputs/Plotting/inter_observed_cache/ptr_tenx_batch1/observed_plotting.rds
   n_bins: 10
   window_dtw: 0.5
-  open.begin: TRUE
-  open.end: TRUE
+  open.begin: FALSE
+  open.end: FALSE
   path_output: test-Hourglass/Plotting/Inter-species-hourglass
 output:
   html_document:

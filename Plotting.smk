@@ -263,8 +263,8 @@ def inter_params(sample1, sample2, plot_set):
         "path_cache_2": f"{INTER_CACHE}/{sample2}/observed_plotting.rds",
         "n_bins": 10,
         "window_dtw": 0.5,
-        "open.begin": True,
-        "open.end": True,
+        "open.begin": False,
+        "open.end": False,
     })
 
 

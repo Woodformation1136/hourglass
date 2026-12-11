@@ -469,7 +469,7 @@ rule inter_species_summary:
             metric=[
                 "spearman",
                 "pearson",
-                "Jensen-Shannon"
+                # "Jensen-Shannon"
             ]
         )
     output:

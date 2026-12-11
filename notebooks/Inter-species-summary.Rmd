@@ -4,14 +4,14 @@ params:
   path_filenames: null              # One key_data CSV path per line (filenames.txt).
   path_summary: null
   analysis_id: null
-  metrics: !r c("spearman", "pearson", "Jensen-Shannon")
+  metrics: !r c("spearman", "pearson")
   comparisons: null                    # Infer actual comparison labels (e.g. Fiber-Fiber).
   species_pairs: null                  # Ordered labels: e.g. lch__vs__egr.
   condition_1: "control"
   condition_2: "control"
   permuted_side: "both"                # Both samples are randomized; checked against CSV provenance.
   shared_query_mode: "synchronized"     # synchronized | bonferroni | error (legacy parameter name).
-  group_bootstrap_replicates: 3000      # Plot interval: resample observed independent sample units.
+  group_bootstrap_replicates: 3000      # Joint cell and biological-replicate resampling.
   group_bootstrap_seed: 120126
   adjust_method: "holm"
   alpha: 0.05
@@ -696,8 +696,8 @@ audit <- bind_fill(lapply(results, function(x) x$audit))
 ## Multiple-testing correction and export
 
 Correct `p_group` once across **all ordered species-pair × metric × comparison**
-rows in this render. For three ordered species pairs, three metrics and one
-comparison, there are nine tests; with two comparisons, eighteen. The within-group
+rows in this render. For three ordered species pairs, two metrics and one
+comparison, there are six tests; with two comparisons, twelve. The within-group
 Bonferroni combination, where needed, and the across-group Holm correction address
 different hypothesis levels. Do not include already adjusted pair P values.
 
@@ -793,7 +793,7 @@ are shown as the resolution floor `1 / (B + 1)`. No new permutations are generat
 
 Each figure has **one row per ordered species pair × metric** (not one row per
 sample pair). Within each lineage comparison, rows are ordered by the reference
-species (Ptr → Egr → Lch) and then Jensen–Shannon → Pearson → Spearman.
+species (Ptr → Egr → Lch) and then Spearman → Pearson.
 
 **When a valid joint mean-H null exists** (`p_method` indicates a joint
 permutation test), the turquoise ridges show its saved per-iteration means, the
@@ -804,17 +804,134 @@ these rows instead show a labelled blank baseline with the observed *descriptive
 mean and the **Bonferroni-combined `p_group`**. We do not pool pair-level null
 scores, invent a ridge, or label this P value as `p_joint`.
 
-The right-hand panel shows **observed mean H**. For a one-to-many design (e.g.
-one Lch and several independent Ptr samples), grey round-ended bars bootstrap
-the observed pair scores across the independent samples on the replicated side.
-They are approximate intervals **conditional on the one observed sample on the
-other side**; they do not incorporate that sample's cell-bootstrap uncertainty or
-estimate variation among Lch individuals. For disjoint pairs, observed pair scores
-are resampled as units. With a single pair, use its saved within-pair interval.
-For more complicated shared-endpoint designs, omit the group bar until a suitable
-joint bootstrap is available. Small numbers of biological samples limit interval
-reliability. No independently generated pairwise cell bootstraps are averaged
-into a purported synchronized group CI, and no CI affects a permutation P value.
+The right-hand panel shows **observed mean H** and percentile intervals from
+synchronized cell and biological-replicate resampling. For a one-to-many design,
+select one complete cell-bootstrap iteration shared by all comparisons, then
+resample the biological samples on the replicated side with replacement and
+average their H scores from that iteration. Both samples' cells are resampled
+upstream; the shared sample's cell draw and native profiles agree across pairs.
+Repeated selections of a biological sample reuse its score from the selected
+iteration. Disjoint pairs are resampled as units. A single pair contributes its
+within-pair cell-bootstrap interval only. More complicated shared-endpoint
+designs have no group bar. The number of complete joint cell-bootstrap iterations
+is reported; intervals with failed iterations are conditional on complete runs.
+Intervals do not estimate between-individual variation on a side represented by
+one individual. Small biological sample sizes limit interval reliability.
+Bootstrap scores do not contribute to the permutation null or P values.
+
+```{r Synchronized group bootstrap helpers}
+# Read only successful cell-bootstrap rows, separately from the permutation null.
+# Legacy pair-specific seed schedules must not be used for joint intervals.
+read_synchronized_bootstrap <- function(z) {
+  d <- utils::read.csv(z$source_file, stringsAsFactors = FALSE, check.names = FALSE)
+  same <- d$sample_id == z$sample_id & d$metric == z$metric &
+    d$comparison == z$comparison
+  o <- d[which(same & d$data_type == "observed"), , drop = FALSE]
+  b <- d[which(same & d$data_type == "bootstrap"), , drop = FALSE]
+  fields <- c("bootstrap_scheme", "bootstrap_iteration", "bootstrap_seed_1",
+              "bootstrap_seed_2", "bootstrap_draw_hash_1", "bootstrap_draw_hash_2",
+              "bootstrap_profile_hash_1", "bootstrap_profile_hash_2", "H")
+  label <- paste(z$sample_id, z$metric, z$comparison, sep = " / ")
+  if (!all(fields %in% names(b)) || !nrow(b) ||
+      anyNA(b$bootstrap_scheme) ||
+      any(b$bootstrap_scheme != "synchronized_cell_bootstrap_v1")) {
+    fail(label, ": regenerate synchronized cell-bootstrap results; legacy scores cannot be combined.")
+  }
+  stopifnot(nrow(o) == 1L)
+  requested <- o$n_bootstrap_requested
+  if (length(requested) != 1L || !is.numeric(requested) ||
+      !is.finite(requested) || requested < 2 || requested != floor(requested) ||
+      requested > .Machine$integer.max) fail(label, ": invalid n_bootstrap_requested.")
+  i <- b$bootstrap_iteration
+  if (!is.numeric(i) || any(!is.finite(i)) || any(i != floor(i)) ||
+      any(i < 1 | i > requested) || anyDuplicated(i) ||
+      anyNA(b$replicate_id) || any(b$replicate_id != paste0("Bootstrap-", i))) {
+    fail(label, ": invalid or duplicated cell-bootstrap iteration IDs.")
+  }
+  for (side in 1:2) {
+    seed <- b[[paste0("bootstrap_seed_", side)]]
+    if (!is.numeric(seed) || any(!is.finite(seed)) || any(seed != floor(seed)) ||
+        any(seed < 1 | seed > .Machine$integer.max) || anyDuplicated(seed)) {
+      fail(label, ": invalid or repeated sample-specific bootstrap seeds.")
+    }
+    for (field in c("bootstrap_draw_hash_", "bootstrap_profile_hash_")) {
+      h <- b[[paste0(field, side)]]
+      if (anyNA(h) || any(!grepl("^[0-9a-f]{64}$", h))) {
+        fail(label, ": missing or invalid ", field, side, ".")
+      }
+    }
+  }
+  reported_counts <- c(o$n_bootstrap_valid, o$n_bootstrap_failed)
+  if (length(reported_counts) != 2L || !is.numeric(reported_counts) ||
+      any(!is.finite(reported_counts)) || any(reported_counts < 0) ||
+      any(reported_counts != floor(reported_counts)) ||
+      any(b$bootstrap_seed_1 == b$bootstrap_seed_2) ||
+      !is.numeric(b$H) || any(!is.finite(b$H)) ||
+      nrow(b) != reported_counts[1L] ||
+      sum(reported_counts) != requested) {
+    fail(label, ": inconsistent seed, finite-score, or bootstrap-count metadata.")
+  }
+  list(data = b[, fields, drop = FALSE], requested = as.integer(requested),
+       sample_id = c(as.character(z$sample_id_1), as.character(z$sample_id_2)))
+}
+
+# Check every saved occurrence of a reused sample at the same iteration,
+# including across metrics and across the Ptr and Egr species-pair groups.
+# A matching iteration number or seed alone is not sufficient evidence.
+verify_synchronized_bootstrap <- function(records) {
+  rows <- do.call(rbind, lapply(records, function(r) {
+    do.call(rbind, lapply(1:2, function(side) {
+      data.frame(sample_id = r$sample_id[side],
+                 iteration = r$data$bootstrap_iteration,
+                 seed = r$data[[paste0("bootstrap_seed_", side)]],
+                 draw_hash = r$data[[paste0("bootstrap_draw_hash_", side)]],
+                 profile_hash = r$data[[paste0("bootstrap_profile_hash_", side)]],
+                 stringsAsFactors = FALSE)
+    }))
+  }))
+  # Exactly one seed/draw/native-profile signature per sample and iteration.
+  signatures <- unique(rows)
+  bad <- duplicated(signatures[c("sample_id", "iteration")])
+  if (any(bad)) {
+    r <- signatures[which(bad)[1L], , drop = FALSE]
+    fail("Unsynchronized cell bootstrap: ", r$sample_id, ", iteration ", r$iteration,
+         ". Compare seeds, original cell draws and native pseudobulk profiles.")
+  }
+  # Across distinct samples, matching iterations must use distinct seeds.
+  if (anyDuplicated(signatures[c("iteration", "seed")])) {
+    fail("Distinct biological samples share a seed at the same bootstrap iteration.")
+  }
+  invisible(TRUE)
+}
+
+# H has one row per complete synchronized cell-bootstrap iteration and one
+# column per independent partner (or disjoint pair). In each outer iteration
+# choose ONE row and resample columns. Repeated selections of a biological
+# sample reuse its score from that row, preserving the sample-level draw.
+resample_synchronized_mean <- function(H, n_outer) {
+  if (!is.matrix(H) || !is.numeric(H) || nrow(H) < 2L || ncol(H) < 1L ||
+      any(!is.finite(H))) fail("Invalid synchronized H matrix.")
+  m <- ncol(H)
+  replicate(n_outer, {
+    b <- sample.int(nrow(H), 1L)
+    ids <- sample.int(m, m, replace = TRUE)
+    mean(H[b, ids])
+  })
+}
+
+# Match explicitly by iteration ID, not by file order or a partner-specific seed.
+complete_bootstrap_matrix <- function(records) {
+  requested <- unique(vapply(records, function(x) x$requested, integer(1)))
+  if (length(requested) != 1L) fail("Different numbers of requested cell-bootstrap iterations.")
+  common <- sort(Reduce(intersect, lapply(records, function(x) x$data$bootstrap_iteration)))
+  if (length(common) < 2L) fail("Fewer than two complete synchronized cell-bootstrap iterations.")
+  H <- do.call(cbind, lapply(records, function(x) {
+    x$data$H[match(common, x$data$bootstrap_iteration)]
+  }))
+  stopifnot(nrow(H) == length(common), all(is.finite(H)))
+  list(H = H, iterations = common, requested = requested)
+}
+```
 
 ```{r Inter pair metric publication plots, fig.width=15, fig.height=7.2, dpi=160, results='asis'}
 if (isTRUE(params$diagnostic_plots)) {
@@ -823,45 +940,72 @@ if (isTRUE(params$diagnostic_plots)) {
     warning("Install ggplot2 and patchwork to draw the inter-species publication plots.",
             call. = FALSE)
   } else {
-    metric_order <- c("Jensen-Shannon", "pearson", "spearman")
+    metric_order <- c("spearman", "pearson")
     species_order <- c("ptr", "egr", "lch", "tar")
     species_label <- c("ptr" = "Ptr", "egr" = "Egr", "lch" = "Lch", "tar" = "Tar")
     ridge_colors <- c("ptr" = "#A1CFD1", "egr" = "#69A5B8",
                       "lch" = "#356E86", "tar" = "#8178A9")
-    metric_label <- c("Jensen-Shannon" = "Jensen–Shannon",
-                      "pearson" = "Pearson", "spearman" = "Spearman")
-    metric_colors <- c("Jensen-Shannon" = "#2B9E92",
-                       "pearson" = "#D77965", "spearman" = "#7C7EB8")
+    metric_label <- c("spearman" = "Spearman", "pearson" = "Pearson")
+    metric_colors <- c("spearman" = "#7C7EB8", "pearson" = "#D77965")
 
-    set.seed(as.integer(params$group_bootstrap_seed))
+    # Read and verify actual cell-resampling provenance across the entire render.
+    boot_records <- lapply(seq_len(nrow(pair_summary)), function(k) {
+      read_synchronized_bootstrap(pair_summary[k, , drop = FALSE])
+    })
+    verify_synchronized_bootstrap(boot_records)
+    set.seed(as.integer(params$group_bootstrap_seed), kind = "Mersenne-Twister",
+             normal.kind = "Inversion", sample.kind = "Rejection")
     n_plot_boot <- as.integer(params$group_bootstrap_replicates)
     group_ci <- do.call(rbind, lapply(seq_len(nrow(summary_results)), function(j) {
       s <- summary_results[j, , drop = FALSE]
-      z <- pair_summary[pair_summary$species_pair == s$species_pair &
-                          pair_summary$metric == s$metric &
-                          pair_summary$comparison == s$comparison, , drop = FALSE]
+      idx <- which(pair_summary$species_pair == s$species_pair &
+                     pair_summary$metric == s$metric &
+                     pair_summary$comparison == s$comparison)
+      # Stable ordering, regardless of input-manifest order.
+      idx <- idx[order(pair_summary$sample_id[idx], method = "radix")]
+      z <- pair_summary[idx, , drop = FALSE]
       stopifnot(nrow(z) == s$n_pairs, abs(mean(z$H_observed) - s$mean_H) < 1e-10)
       n1 <- length(unique(z$individual_key_1))
       n2 <- length(unique(z$individual_key_2))
       m <- nrow(z)
       lo <- hi <- NA_real_
+      n_joint <- n_requested <- n_outer <- NA_integer_
       status <- "requires_dependence_aware_joint_bootstrap"
-      if (m == 1L) {
-        lo <- z$H_bootstrap_lower; hi <- z$H_bootstrap_upper
-        status <- if (is.finite(lo) && is.finite(hi)) "single_pair_within_sample_only" else "no_interval"
-      } else if ((n1 == 1L && n2 == m) || (n2 == 1L && n1 == m) || (n1 == m && n2 == m)) {
-        combined <- replicate(n_plot_boot, mean(z$H_observed[sample.int(m, m, replace = TRUE)]))
+      # A reused individual must correspond to a single actual sample ID.
+      one_sample_per_individual <-
+        length(unique(z$sample_id_1)) == n1 && length(unique(z$sample_id_2)) == n2
+      supported <- one_sample_per_individual &&
+        (m == 1L || (n1 == 1L && n2 == m) ||
+         (n2 == 1L && n1 == m) || (n1 == m && n2 == m))
+      if (supported) {
+        joint <- complete_bootstrap_matrix(boot_records[idx])
+        n_joint <- nrow(joint$H)
+        n_requested <- joint$requested
+        if (n_joint < n_requested) {
+          warning(s$species_pair, " / ", s$metric, " / ", s$comparison,
+                  ": only ", n_joint, " of ", n_requested,
+                  " cell-bootstrap iterations are complete across all pairs.", call. = FALSE)
+        }
+        if (m == 1L) {
+          combined <- joint$H[, 1L]
+          status <- "single_pair_within_sample_only"
+        } else {
+          combined <- resample_synchronized_mean(joint$H, n_plot_boot)
+          n_outer <- n_plot_boot
+          status <- if (n1 == 1L) "sample2_and_both_cell_bootstrap_single_sample1" else if (n2 == 1L) {
+            "sample1_and_both_cell_bootstrap_single_sample2"
+          } else "independent_pairs_and_both_cell_bootstrap"
+        }
         ci <- unname(stats::quantile(combined,
           probs = c((1 - params$bootstrap_interval_level) / 2,
                     (1 + params$bootstrap_interval_level) / 2), type = 7))
         lo <- ci[1]; hi <- ci[2]
-        status <- if (n1 == 1L) "sample2_bootstrap_conditional_on_single_sample1" else if (n2 == 1L) {
-          "sample1_bootstrap_conditional_on_single_sample2"
-        } else "independent_pair_bootstrap"
       }
       data.frame(species_pair = as.character(s$species_pair), metric = as.character(s$metric),
                  comparison = as.character(s$comparison), ci_lower = lo, ci_upper = hi,
-                 ci_scope = status, stringsAsFactors = FALSE)
+                 ci_scope = status, n_joint_cell_bootstrap = n_joint,
+                 n_cell_bootstrap_requested = n_requested, n_group_bootstrap = n_outer,
+                 stringsAsFactors = FALSE)
     }))
 
     plot_summary <- merge(summary_results, group_ci,
@@ -958,7 +1102,7 @@ if (isTRUE(params$diagnostic_plots)) {
         ggplot2::scale_y_continuous(breaks = s$y, labels = rep("", nrow(s)),
           limits = c(0.65, nrow(s) + 1.15), expand = c(0, 0)) +
         ggplot2::labs(title = "Observed means & bootstrap intervals",
-          subtitle = sprintf("Grey: %.0f%% interval; target depends on replication (see text)",
+          subtitle = sprintf("Grey: %.0f%% synchronized bootstrap interval (see text)",
                              100 * params$bootstrap_interval_level),
           x = "Observed mean hourglass score H", y = NULL) +
         ggplot2::theme_classic(base_size = 11) +
@@ -985,7 +1129,7 @@ if (isTRUE(params$diagnostic_plots)) {
       print(combined_plot)
       dev.off()
       cat("\n\nInterval scope: ", paste(unique(s$ci_scope), collapse = "; "),
-          ". Conditional intervals do not add biological replication to the single-sample side.\n\n", sep = "")
+          ". Cell resampling does not add biological replication to the single-sample side.\n\n", sep = "")
     }
   }
 }

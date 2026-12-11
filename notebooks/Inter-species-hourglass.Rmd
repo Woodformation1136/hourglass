@@ -23,8 +23,8 @@ params:
   n_parallel: 10
   window_dtw: 0.5
   window_mid: 3
-  open.begin: TRUE
-  open.end: TRUE
+  open.begin: FALSE
+  open.end: FALSE
   metric: spearman
   path_key_data: test/Hourglass/inter_species_hourglass/ptr_tenx_batch1/pearson/key_data.csv
   path_key_summary: test/Hourglass/inter_species_hourglass/ptr_tenx_batch1/pearson/key_summary.csv
@@ -1142,42 +1142,54 @@ p_permutation_H
 ### 7. Bootstrapping
 
 ```{r Define bootstrapping helper functions}
-run_bootstrap_once <- function(seed) {
+# Cell-bootstrap seeds depend on the sample and iteration, not on its partner,
+# side, or similarity metric. Use a different namespace from bin permutations.
+make_bootstrap_schedule <- function(sample_id, n) {
+  master <- digest::digest2int(
+    paste("hourglass-cell-bootstrap-v1", enc2utf8(as.character(sample_id)),
+          sep = "::"), seed = 42L)
+  if (is.na(master)) stop("Cannot derive bootstrap seed: ", sample_id)
+  set.seed(master, kind = "Mersenne-Twister", normal.kind = "Inversion",
+           sample.kind = "Rejection")
+  list(master = master, seeds = sample.int(.Machine$integer.max, n, replace = FALSE))
+}
+
+# Reconstruct each sample independently, including all preprocessing and
+# pseudotime fitting, before starting the other sample's reconstruction.
+bootstrap_profile <- function(object, sample_id, species, seed, n_bins) {
+  set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion",
+           sample.kind = "Rejection")
+  draw <- make_bootstrap_seurat(object, seed)
+  # Hash actual original cell IDs in draw order, including repeated draws.
+  # This detects input-order or cell-selection differences despite equal seeds.
+  draw_hash <- digest::digest(
+    list(sample_id = enc2utf8(as.character(sample_id)),
+         source_cells = enc2utf8(as.character(draw$source_cells))),
+    algo = "sha256", serializeVersion = 2)
+  object_i <- preprocess_seurat(draw$object)
+  trajectory <- slingshot_manual(object_i, lineage_cell_types)
+  profile <- bin_expression(
+    object_i, trajectory$pseudotime, trajectory$branch_id,
+    lineage = 1, n_bins = n_bins, prefix = paste0(species, "-Fiber")
+  )
+  # Native profiles and composition must also agree across reused samples.
+  # No partner-dependent orthogroup filtering is applied before these hashes.
+  profile_hash <- digest::digest(
+    list(counts_hash = hash_bin_input(profile$Pseudobulk, sample_id),
+         composition = as.matrix(profile$Composition)),
+    algo = "sha256", serializeVersion = 2)
+  list(profile = profile, draw_hash = draw_hash, profile_hash = profile_hash)
+}
+
+run_bootstrap_once <- function(i, seed_1, seed_2) {
   on.exit(gc(), add = TRUE)
   tryCatch({
-    # set random seed
-    set.seed(seed)
-    
-    # random seed for two samples
-    sample_seeds <- sample.int(.Machine$integer.max, 2L)
-    
-    # re-sample
-    objects_i <- list(
-      make_bootstrap_seurat(seurat_obj_1, sample_seeds[1])$object,
-      make_bootstrap_seurat(seurat_obj_2, sample_seeds[2])$object
-    )
-    objects_i <- lapply(objects_i, preprocess_seurat)
-    
-    # pseudotime
-    slingshot_i <- lapply(objects_i, slingshot_manual, lineage_cell_types)
-    
-    # bin expression
-    query <- bin_expression(
-      objects_i[[1]], 
-      slingshot_i[[1]]$pseudotime, 
-      slingshot_i[[1]]$branch_id,
-      lineage = 1, 
-      n_bins = n_bins,
-      prefix = paste0(species_1, "-Fiber")
-    )
-    reference <- bin_expression(
-      objects_i[[2]], 
-      slingshot_i[[2]]$pseudotime, 
-      slingshot_i[[2]]$branch_id,
-      lineage = 1, 
-      n_bins = n_bins,
-      prefix = paste0(species_2, "-Fiber")
-    )
+    draw_1 <- bootstrap_profile(seurat_obj_1, params$sample_id_1,
+                                species_1, seed_1, n_bins)
+    draw_2 <- bootstrap_profile(seurat_obj_2, params$sample_id_2,
+                                species_2, seed_2, n_bins)
+    query <- draw_1$profile
+    reference <- draw_2$profile
     
     # identify middle stage module
     modules_i <- get_middle_module(
@@ -1219,27 +1231,33 @@ run_bootstrap_once <- function(seed) {
     
     # hourglass score
     score_i <- hourglass_score(aligned$path, modules_i)
-    
+    if (!is.finite(score_i[["H"]])) stop("Non-finite bootstrap H.")
+
     # alignment mass
     mass_i <- alignment_label_mass(
       aligned, query$Composition, reference$Composition,
       lineage_cell_types[[1]], lineage_cell_types[[1]]
     )
-
-    # return
+    # The iteration is stable even if parallel workers finish out of order.
     list(
-      ok = TRUE, seed = seed,
+      ok = TRUE, iteration = i,
       scores = data.frame(
-        rbind(score_i), 
+        rbind(score_i),
         comparison = comparison_names,
-        bootstrap = seed, 
-        row.names = NULL, 
+        bootstrap = i,
+        bootstrap_seed_1 = seed_1,
+        bootstrap_seed_2 = seed_2,
+        bootstrap_draw_hash_1 = draw_1$draw_hash,
+        bootstrap_draw_hash_2 = draw_2$draw_hash,
+        bootstrap_profile_hash_1 = draw_1$profile_hash,
+        bootstrap_profile_hash_2 = draw_2$profile_hash,
+        row.names = NULL,
         check.names = FALSE
       ),
       alignment_mass = mass_i, error = NA_character_
     )
   }, error = function(e) {
-    list(ok = FALSE, seed = seed, scores = NULL,
+    list(ok = FALSE, iteration = i, scores = NULL,
          alignment_mass = NULL, error = conditionMessage(e))
   })
 }
@@ -1253,13 +1271,18 @@ n_bootstrap <- as.integer(params$n_bootstrap)
 n_bins <- as.integer(params$n_bins)
 metric <- as.character(params$metric)
 
-# get bootstrap seeds
-set.seed(seed_from_id(params$sample_id_2) + 1L)
-bootstrap_seeds <- sample.int(
-  n = .Machine$integer.max,
-  size = n_bootstrap,
-  replace = FALSE
-)
+# Construct independent, reproducible schedules for the two biological samples.
+if (length(n_bootstrap) != 1L || is.na(n_bootstrap) || n_bootstrap < 2L) {
+  stop("At least two cell-bootstrap iterations are required.")
+}
+bootstrap_schedule_1 <- make_bootstrap_schedule(params$sample_id_1, n_bootstrap)
+bootstrap_schedule_2 <- make_bootstrap_schedule(params$sample_id_2, n_bootstrap)
+bootstrap_seeds_1 <- bootstrap_schedule_1$seeds
+bootstrap_seeds_2 <- bootstrap_schedule_2$seeds
+if (bootstrap_schedule_1$master == bootstrap_schedule_2$master ||
+    any(bootstrap_seeds_1 == bootstrap_seeds_2)) {
+  stop("Distinct samples have overlapping seeds at matching bootstrap iterations.")
+}
 
 # register paralelle backend
 n_workers_boot <- get_n_workers(
@@ -1287,7 +1310,7 @@ boot_progress <- make_parallel_progress(
 bootstrap_output <- tryCatch(
   {
     foreach::foreach(
-      seed = bootstrap_seeds,
+      i = seq_len(n_bootstrap),
       .inorder = FALSE,
       .packages = c(
         "Seurat",
@@ -1297,12 +1320,13 @@ bootstrap_output <- tryCatch(
         "dtw",
         "sccore",
         "tibble",
-        "dplyr"
+        "dplyr",
+        "digest"
       ),
       .options.snow = boot_progress$snow_options
     ) %dopar% {
       source("notebooks/scripts/hourglass_analysis.R")
-      run_bootstrap_once(seed)
+      run_bootstrap_once(i, bootstrap_seeds_1[i], bootstrap_seeds_2[i])
     }
   },
   finally = {
@@ -1386,7 +1410,7 @@ if (any(!bootstrap_ok)) {
       bootstrap_output[!bootstrap_ok],
       function(x) {
         data.frame(
-          bootstrap = x$seed,
+          bootstrap = x$iteration,
           error = x$error,
           stringsAsFactors = FALSE
         )
@@ -1557,7 +1581,7 @@ p_bootstrap_H
 
 ## Write key data
 
-Write one long CSV containing the observed scores and the complete permutation and bootstrap distributions. Both species are recorded explicitly; the legacy `sample_id` and `individual_id` fields identify the pair. A downstream biological-replicate analysis must account for any samples reused across pairs. The new permutation fields record both seeds and actual bin mappings; `seed` is a legacy alias for `seed_1`. Observed and bootstrap rows have missing per-permutation mapping fields. Bootstrap resampling itself is unchanged and is not asserted to be synchronized across pairs.
+Write one long CSV containing the observed scores and the complete permutation and bootstrap distributions. Both species are recorded explicitly; the legacy `sample_id` and `individual_id` fields identify the pair. A downstream biological-replicate analysis must account for any samples reused across pairs. The new permutation fields record both seeds and actual bin mappings; `seed` is a legacy alias for `seed_1`. Observed and bootstrap rows have missing per-permutation mapping fields. Bootstrap rows record the iteration, sample-specific seeds, cell-draw hashes and native pseudobulk-profile hashes used to verify synchronization across pairs.
 
 ```{r Prepare key data}
 pair_metadata <- list(
@@ -1609,7 +1633,12 @@ bootstrap_key <- scores_bootstrap %>%
   dplyr::transmute(
     data_type = "bootstrap",
     replicate_id = paste0("Bootstrap-", bootstrap),
-    seed = as.integer(bootstrap),
+    seed = NA_integer_,  # No single pair-level seed: use the two sample seeds.
+    bootstrap_scheme = "synchronized_cell_bootstrap_v1",
+    bootstrap_iteration = as.integer(bootstrap),
+    bootstrap_seed_1, bootstrap_seed_2,
+    bootstrap_draw_hash_1, bootstrap_draw_hash_2,
+    bootstrap_profile_hash_1, bootstrap_profile_hash_2,
     comparison,
     Early,
     Middle,
@@ -1671,6 +1700,9 @@ key_data <- dplyr::bind_rows(
     data_type,
     replicate_id,
     seed, seed_1, seed_2, bin_order_1, bin_order_2, shuffle_hash_1, shuffle_hash_2,
+    bootstrap_scheme, bootstrap_iteration, bootstrap_seed_1, bootstrap_seed_2,
+    bootstrap_draw_hash_1, bootstrap_draw_hash_2,
+    bootstrap_profile_hash_1, bootstrap_profile_hash_2,
     comparison,
     Early,
     Middle,

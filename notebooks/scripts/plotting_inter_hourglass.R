@@ -24,7 +24,7 @@ read_inter_scores <- function(path, sample1, sample2, metric) {
     "metric", "comparison", "data_type", "replicate_id", "seed",
     "Early", "Middle", "Late", "H", "n_orthogroups", "n_bins",
     "n_permutation", "n_bootstrap_requested", "n_bootstrap_valid",
-    "n_bootstrap_failed"
+    "n_bootstrap_failed", "bootstrap_iteration"
   )
   x <- read_required_csv(path, fields)
   metadata <- c(
@@ -67,7 +67,7 @@ read_inter_scores <- function(path, sample1, sample2, metric) {
     setequal(p$replicate_id, paste0("Permutation-", seq_len(nrow(p)))),
     nrow(b) == count("n_bootstrap_valid"),
     count("n_bootstrap_requested") == nrow(b) + count("n_bootstrap_failed"),
-    all(b$replicate_id == paste0("Bootstrap-", b$seed))
+    all(b$replicate_id == paste0("Bootstrap-", b$bootstrap_iteration))
   )
   # The original bootstrap counts a run as successful when it returns ok = TRUE.
   # A successful run can still have an undefined stage mean and H.
@@ -193,7 +193,7 @@ read_inter_pooled_results <- function(analysis_id) {
     all(is.finite(s$mean_H)), all(is.finite(s$p_joint)),
     all(s$p_group == s$p_joint), all(s$p_joint >= 0 & s$p_joint <= 1),
     all(is.finite(s$p_adjusted)), all(s$p_adjusted >= 0 & s$p_adjusted <= 1),
-    all(e$ci_scope == "sample2_bootstrap_conditional_on_single_sample1"),
+    all(e$ci_scope == "sample2_and_both_cell_bootstrap_single_sample1"),
     all(is.finite(e$ci_lower)), all(is.finite(e$ci_upper)),
     all(e$ci_lower <= e$ci_upper)
   )

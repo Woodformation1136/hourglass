@@ -58,9 +58,9 @@ summary
 ```
 
 The saved inter-species intervals are conditional on the single observed Lch
-sample. They are not estimates of between-individual Lch variation and do not
-include its cell-bootstrap uncertainty. Keep the original `ci_scope` in the
-numerical export. P values are the saved joint permutation P values.
+preparation. They include synchronized cell resampling from both species and
+resampling across partner samples, but do not estimate variation among Lch
+individuals. P values are from the saved joint permutation tests.
 
 ```{r panels}
 for (species in species_order) {
