@@ -1,0 +1,164 @@
+---
+title: "Middle stage functional analysis"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: readable
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    number_sections: true
+    code_folding: hide
+    df_print: paged
+params:
+  path_sample_info: test/Hourglass/Validate_cell_labels/sample_info.csv
+  path_deg_old: test/Conserved_neck/deg_df_ava.csv
+  path_protoplasting: test/protoplast_sensitive/dea_all.csv
+  path_orthogroup: outputs/ortholog_info.csv
+  path_helper: notebooks/scripts/hourglass_analysis.R
+  path_annot_info: references/Ptr/annotation/Ptrichocarpa_533_v4.1.annotation_info.txt
+  outdir: test-Hourglass/Middle_stage_functional_analysis
+---
+
+# Setup
+
+```{r setup, message=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = TRUE, collapse = TRUE, comment = "#>")
+library(Seurat)
+library(DESeq2)
+library(dplyr)
+library(tibble)
+library(purrr)
+library(stringr)
+library(ComplexUpset)
+library(ggplot2)
+library(magrittr)
+```
+
+Source helper script
+
+```{r}
+source(params$path_helper)
+```
+
+
+```{r}
+orthogroups <- read.csv(params$path_orthogroup)
+```
+
+# Middle DEG vs Protplasting-upregulated gens
+
+Read old DEG results
+
+```{r}
+deg_old <- read.csv(params$path_deg_old)
+gid_old <- deg_old %>% filter(
+  p_val_adj < 0.05,
+  avg_log2FC > 1.0
+) %>% pull(
+  ath_acession
+) %>% sub("[.][0-9]$", "", .)
+gid_old <- gid_old[!is.na(gid_old)]
+length(gid_old)
+```
+
+Read protoplasting up-regulated genes
+
+```{r}
+deg_proto <- read.csv(params$path_protoplasting)
+gid_proto <- deg_proto %>% filter(
+  log2FoldChange.sn > 1.5,
+  padj.sn < 0.05,
+  log2FoldChange.sp > 1.5,
+  padj.sp < 0.05,
+) %>% pull(
+  arab_best_hit
+)
+gid_proto <- gid_proto[gid_proto != ""]
+head(gid_proto)
+```
+
+Setdiff
+
+```{r}
+gid_old_not_proto <- setdiff(gid_old, gid_proto)
+gid_old_and_proto <- intersect(gid_old, gid_proto)
+cat(
+  "Old DEG: ", length(gid_old),
+  "\nProtplasting DEG: ", length(gid_proto),
+  "\nSetdiff DEG: ", length(gid_old_not_proto),
+  "\nIntersect DEG: ", length(gid_old_and_proto)
+)
+
+dir.create(params$outdir)
+con_old <- file(file.path(params$outdir, "old.txt"), "w")
+con_proto <- file(file.path(params$outdir, "proto.txt"), "w")
+con_diff <- file(file.path(params$outdir, "diff.txt"), "w")
+con_inter <- file(file.path(params$outdir, "inter.txt"), "w")
+
+writeLines(gid_old, con_old)
+writeLines(gid_proto, con_proto)
+writeLines(gid_old_not_proto, con_diff)
+writeLines(gid_old_and_proto, con_inter)
+
+close(con_old)
+close(con_proto)
+close(con_diff)
+close(con_inter)
+```
+
+## Use Populus gene ID
+
+```{r}
+# old results
+ortho_old <- deg_old %>% filter(
+  p_val_adj < 0.05,
+  avg_log2FC > 1.0
+) %>% pull(
+  X
+) %>% sub("Cluster-", "", .)
+pop_old <- orthogroups %>% 
+  filter(
+    cluster_id %in% ortho_old,
+    species_name == "PoT"
+  ) %>%
+  pull(gene_name)
+
+# protoplasting genes
+pop_proto <- deg_proto %>% filter(
+  log2FoldChange.sn > 1.5,
+  padj.sn < 0.05,
+  log2FoldChange.sp > 1.5,
+  padj.sp < 0.05,
+) %>% pull(
+  gene
+)
+
+# write
+pop_old_not_proto <- setdiff(pop_old, pop_proto)
+cat(
+  "Old DEG: ", length(pop_old),
+  "\nProtplasting DEG: ", length(pop_proto),
+  "\nSetdiff DEG: ", length(pop_old_not_proto)
+)
+
+dir.create(params$outdir)
+con_old <- file(file.path(params$outdir, "pop_old.txt"), "w")
+con_proto <- file(file.path(params$outdir, "pop_proto.txt"), "w")
+con_diff <- file(file.path(params$outdir, "pop_diff.txt"), "w")
+
+writeLines(pop_old, con_old)
+writeLines(pop_proto, con_proto)
+writeLines(pop_old_not_proto, con_diff)
+
+close(con_old)
+close(con_proto)
+close(con_diff)
+```
+
+# Find Genes Peaked with Across-lineage Transcriptomic Similarity
+
+```{r}
+
+```
+

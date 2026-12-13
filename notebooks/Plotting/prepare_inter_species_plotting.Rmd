@@ -1,0 +1,186 @@
+---
+title: "Inter-species hourglass — observed sample data"
+params:
+  sample_id: lch_tenx_batch1
+  path_10x: ""
+  path_cell_label: outputs/Hourglass/transfer_cell_label/lch_tenx_batch1/cell_label.csv
+  path_fusiform_middle_markers: test/Hourglass/Consensus_cell_labelling_ptr/Fusiform Early Precursor.csv
+  path_orthogroups: outputs/ortholog_info.csv
+  keep_only_transfer_pass: TRUE
+  n_bins: 10
+  window_mid: 3
+  path_output: test-Hourglass/Plotting/inter_observed_cache/lch_tenx_batch1
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+---
+
+# Observed inter-species trajectory
+
+Use the native-gene PCA and the **single fusiform-to-fiber lineage** from
+`Inter-species-hourglass.Rmd`. The intra-species trajectory ends at FuIP and
+is not interchangeable with this trajectory. Reconstruct each sample once;
+use the saved pair-specific orthogroup table when plotting pair similarities.
+No permutation or bootstrap code is executed.
+
+```{r setup}
+library(Seurat)
+library(slingshot)
+library(sccore)
+library(dtw)
+library(magrittr)
+library(Matrix)
+library(dplyr)
+
+source("notebooks/scripts/plotting_io.R")
+source("notebooks/scripts/plotting_result_io.R")
+source("notebooks/scripts/hourglass_analysis.R")
+
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  VECLIB_MAXIMUM_THREADS = "1"
+)
+stopifnot(params$n_bins == 10, params$window_mid == 3)
+make_plot_dir(params$path_output)
+params
+```
+
+```{r input-paths}
+path_mtx <- file.path(params$path_10x, "outs/filtered_feature_bc_matrix.h5")
+path_umap <- file.path(
+  params$path_10x, "outs/analysis/umap/2_components/projection.csv"
+)
+species <- sub("_.*$", "", params$sample_id)
+stopifnot(species %in% c("lch", "ptr", "egr"))
+cluster_levels <- c(
+  "Fusiform Organizer",
+  "Fusiform Early Precursor",
+  "Fusiform Intermediate Precursor",
+  "Fiber",
+  "Vessel"
+)
+lineage_cell_types <- list(Lineage1 = cluster_levels[1:4])
+```
+
+## Seurat preprocessing
+
+The following functions and preprocessing order match the original
+inter-species notebook (including its explicit PCA seed).
+
+```{r seurat-preprocessing}
+read_sample <- function(path, sample_id) {
+  counts <- Read10X_h5(path)
+  if (is.list(counts)) {
+    if (!"Gene Expression" %in% names(counts)) {
+      stop("No Gene Expression matrix was found for ", sample_id)
+    }
+    counts <- counts[["Gene Expression"]]
+  }
+  CreateSeuratObject(counts, project = sample_id)
+}
+
+preprocess_seurat <- function(object) {
+  object <- NormalizeData(object, verbose = FALSE)
+  object <- FindVariableFeatures(object, verbose = FALSE)
+  object <- ScaleData(object, features = VariableFeatures(object), verbose = FALSE)
+  RunPCA(object, npcs = 30, seed.use = 42, verbose = FALSE)
+}
+
+import_umap <- function(object, path) {
+  if (!file.exists(path)) return(object)
+  emb <- read.csv(path, stringsAsFactors = FALSE)
+  stopifnot(
+    all(c("Barcode", "UMAP.1", "UMAP.2") %in% names(emb)),
+    !anyDuplicated(emb$Barcode),
+    all(Cells(object) %in% emb$Barcode)
+  )
+  rownames(emb) <- emb$Barcode
+  emb <- as.matrix(emb[Cells(object), c("UMAP.1", "UMAP.2"), drop = FALSE])
+  object[["umap"]] <- CreateDimReducObject(
+    embeddings = emb, key = "UMAP_", global = TRUE,
+    assay = DefaultAssay(object)
+  )
+  object
+}
+
+seurat_obj <- read_sample(path_mtx, params$sample_id)
+seurat_obj <- preprocess_seurat(seurat_obj)
+seurat_obj <- import_umap(seurat_obj, path_umap)
+seurat_obj <- import_cell_label(
+  seurat_obj,
+  params$path_cell_label,
+  cluster_levels,
+  isTRUE(params$keep_only_transfer_pass)
+)
+```
+
+## Pseudotime and pseudobulk
+
+```{r pseudotime-and-bins}
+slingshot_res <- slingshot_manual(seurat_obj, lineage_cell_types)
+pseudotime <- slingshot_res$pseudotime
+branch_id <- slingshot_res$branch_id
+res_L1 <- bin_expression(
+  seurat_obj = seurat_obj,
+  pseudotime_mtx = pseudotime,
+  branch_id = branch_id,
+  lineage = 1,
+  n_bins = as.integer(params$n_bins),
+  prefix = paste0(species, "-Fiber")
+)
+pb <- res_L1$Pseudobulk
+comp <- res_L1$Composition
+```
+
+## Marker profile and stage modules
+
+Use the native-gene pseudobulk, not the pair-specific orthogroup matrix, for
+FuEP marker expression and the weighted stage definition, as in the original.
+
+```{r marker-and-stages}
+mid_markers <- read_required_csv(params$path_fusiform_middle_markers, "gene")
+orthogroup <- read_required_csv(
+  params$path_orthogroups, c("cluster_id", "species_name", "gene_name")
+)
+species_marker <- get_markers(orthogroup, mid_markers$gene, params$sample_id)
+modules <- get_middle_module(
+  pb_mat = pb,
+  comp = comp,
+  cell_types = "Fusiform Early Precursor",
+  cell_type_marker = species_marker,
+  n_bins = params$window_mid
+)
+modules <- get_stage_bins(list(modules = modules), as.integer(params$n_bins))
+data_plot <- data.frame(
+  mean = get_marker_profile(pb, species_marker),
+  bin = colnames(pb),
+  count = colSums(pb[species_marker, , drop = FALSE] > 0)
+)
+marker <- get_marker_data(
+  list(data_plot_fu = data_plot, modules_fu = modules), "Fusiform"
+)
+modules
+```
+
+```{r export-cache}
+umap_data <- NULL
+if ("umap" %in% Reductions(seurat_obj)) {
+  umap_data <- get_umap_data(list(
+    seurat_obj = seurat_obj,
+    pseudotime = pseudotime
+  ))
+}
+cache <- list(
+  params = params,
+  species = species,
+  pb = pb,
+  comp = comp,
+  modules = modules,
+  marker = marker,
+  umap_data = umap_data
+)
+write_plot_rds(cache, file.path(params$path_output, "observed_plotting.rds"))
+```

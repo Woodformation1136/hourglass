@@ -15,7 +15,8 @@ knitr::opts_chunk$set(echo = TRUE)
 
 This notebook aims to integrate 3 datasets:\
 1. AspWood data (now hosted by PlantGenIE.org)\
-2. Visium data (from Quanzi's paper) 3. 10x 3' gene expression data (from Tung 2023)
+2. Visium data (from Quanzi's paper) 
+3. 10x 3' gene expression data (from Tung 2023)
 
 # Setup library and variables
 
@@ -37,7 +38,7 @@ path_aspwood_tpm <- "rawdata/AspWood/AspWood_tpm.txt"
 path_matches <- "rawdata/AspWood/run-diamond/matches.tsv"
 
 # Spatial
-path_spaceranger_out <- "/home/f06b22037/SSD2/JW/spaceranger_count_TenX_stemQuanzi2024_v3/outs/"
+path_spaceranger_out <- "rawdata/Quanzi_Visium/spaceranger_count_TenX_stemQuanzi2024_v3/outs"
 
 # Single-cell
 path_cellranger_out <- "outputs/cellranger/reanalyze/ptr_tenx_batch1_rs17/outs/filtered_feature_bc_matrix/"

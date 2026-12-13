@@ -1,0 +1,198 @@
+---
+title: "Cell-label annotation: similarity and complementary marker evidence"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    code_folding: hide
+params:
+  project_root: "."
+  path_helper: "notebooks/scripts/cell_label_validation.R"
+  path_sample_info: "test/Hourglass/Validate_cell_labels/sample_info.csv"
+  path_orthogroup: "outputs/ortholog_info.csv"
+  path_shuai_orthogroups: "references/Shuai_orthogroups/Orthogroups.txt"
+  path_mapping_overrides: "test/marker_mapping_overrides.csv"
+  path_known_markers: "test/marker_panel_cell_type_order.csv"
+  path_consensus_dir: "test/Hourglass/Consensus_cell_labelling_ptr"
+  path_output: "test-Hourglass/Validate_cell_labels/"
+  reference_sample: "ptr_tenx_batch1"
+  similarity_plot_scope: "reference"
+  correlation_method: "pearson"
+  orthogroup_scale_factor: 1000
+  marker_scale_factor: 10000
+  min_cells: 20
+  similarity_min_cells: 1
+  min_orthogroups: 3
+  keep_only_transfer_pass: false
+  summary_pseudocount: 0.1
+  summary_min_labels: 2
+  summary_rows_per_page: 24
+  summary_colour_limit: 2
+  genes_per_page: 20
+  samples_per_page: 4
+  dot_min_size: 0.6
+  dot_max_size: 7
+  dot_low_colour: "grey90"
+  dpi: 180
+  make_plots: true
+  make_dotplots: false
+  make_sample_heatmaps: true
+  embed_sample_heatmaps: false
+  embed_dotplots: false
+  reuse_results: false
+---
+
+The existing annotations are examined by pairwise cluster similarity and complementary
+marker expression. No new annotation, differential-expression test, LCM analysis, or
+single-copy sensitivity analysis is performed. Only retained biological labels enter
+these summaries; excluded cells remain counted in input QC.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = TRUE)
+root <- normalizePath(params$project_root, mustWork = TRUE)
+helper <- path.expand(params$path_helper)
+if (!grepl("^(/|[A-Za-z]:[/\\\\])", helper)) helper <- file.path(root, helper)
+source(helper)
+knitr::opts_knit$set(root.dir = root)
+show_figures <- function(section) {
+  if (!nrow(result$plots)) return(invisible(NULL))
+  paths <- result$plots$file[result$plots$section == section]
+  if (length(paths)) knitr::include_graphics(
+    normalizePath(paths, winslash = "/", mustWork = TRUE), rel_path = FALSE
+  )
+}
+```
+
+```{r analysis}
+if (isTRUE(params$reuse_results)) {
+  saved <- file.path(vl_path(params$path_output, root), "validation_summary.rds")
+  result <- vl_replot_saved(saved, params = params, root = root)
+} else {
+  result <- vl_run(params, root)
+}
+```
+
+## Input coverage
+
+Small groups are flagged in the similarity/dotplot audit. Groups below `min_cells`
+are not used to calculate marker-enrichment baselines or compact heatmap values.
+The full coverage and mapping information remains in the CSV outputs.
+
+```{r coverage}
+knitr::kable(result$input_qc[c("sample_id", "species", "input_cells", "retained_cells", "marker_features")])
+# Display library-to-sample assignments only when explicitly supplied.
+if (any(result$summary_units$unit_kind == "biological_id")) {
+  grouping <- unique(result$summary_units[c("sample_id", "species", "profile_label")])
+  names(grouping) <- c("Library", "Species", "Sample used in summary")
+  knitr::kable(grouping)
+}
+```
+
+## 1. Pairwise cluster similarity
+
+Member-gene UMIs are summed within each orthogroup, normalized by the cell's total
+mapped-orthogroup UMIs, and multiplied by 1,000. Mean expression is calculated
+across cells in each cluster. Correlations use these linear, unintegrated values and all
+shared orthogroups with complete gene-feature representation in the sample pair.
+This follows the Figure-2-style aggregation in Tung et al. (2023), without asserting
+an exact numerical reproduction of the published cells and cluster boundaries.
+
+All unordered sample pairs are exported. The displayed comparisons use the reference
+sample unless `similarity_plot_scope: "all"` is requested. Yellow borders mark
+reciprocal maxima, not confidence probabilities or independent annotation accuracy.
+
+```{r similarity, out.width='100%'}
+show_figures("similarity")
+```
+
+## 2. Expression of published markers
+
+Each row retains the published marker and its originally reported cell identity or
+state. No row is chosen because it agrees with the annotation. The exact source gene
+is used in its own species; mapped members are averaged for a cross-species row.
+
+For gene \(g\), cell label \(c\), and sample \(s\), the descriptive enrichment is
+
+\[
+E_{gcs}=\log_2\!\left[
+\frac{\mu_{gcs}+a}{|\mathcal{K}_s|^{-1}\sum_{k\in\mathcal{K}_s}\mu_{gks}+a}
+\right],\qquad a=0.1.
+\]
+
+Here \(\mu\) is mean expression after full gene-library normalization to 10,000
+counts per cell. **\(k\) indexes the adequately sampled retained cell-label groups
+within the same sample, including \(c\).** Each group contributes equally, regardless
+of its number of cells. At least two eligible groups are required. The pseudocount
+is configurable via `summary_pseudocount`; this is not a DE log-fold change or P value.
+
+For each species, the median expression ratio across samples is shown. Libraries
+with the same explicitly supplied `bio_id` are combined using cell-count-weighted
+mean expression before calculating ratios. Otherwise, each sample is included
+separately. Biological independence is not inferred from sample names.
+
+Red indicates above-average expression, blue below-average expression, and grey
+unavailable data or entirely undetected expression. Genes undetected across all
+eligible cell types contribute zero to a partly detected set; missing genes are
+never filled with zeros. The rightmost column shows the number of distinct mapped
+genes measured across the samples of each species. Numbers within colored cells
+indicate the number of samples included relative to the total. Colors use species-specific symmetric ranges, calculated separately for the published
+and Populus-derived marker panels. Ranges are held constant across pages and
+sample-level heatmaps, using the 95th percentile of absolute finite species-summary
+scores rounded up to 0.5 (minimum 0.5, subject to the configured upper cap).
+Extreme scores are clipped for display only; uncapped values, mapping details and
+detection counts are exported. Compare colors within a species and marker panel. An enriched set need not consist of individually
+exclusive markers.
+
+```{r published-summary, out.width='100%'}
+show_figures("published_summary")
+```
+
+## 3. Expression of Populus-derived markers
+
+The eight rows correspond to the Populus cell labels used to identify the marker
+candidates. Expression ratios are averaged within each orthogroup and then across
+orthogroups, so orthogroups with many members do not dominate the mean. Genes without
+a unique orthogroup assignment are counted individually. All measured candidates,
+including measured zeros and complementary candidates, remain in the calculation.
+
+The mean ratio for each marker set is calculated separately for each sample before
+taking the species median. Shared expression is retained. These markers were
+identified using the existing labels, so their expression provides evidence for
+consistency of the annotations, not an independent reassignment of cell identity.
+
+```{r consensus-summary, out.width='100%'}
+show_figures("consensus_summary")
+```
+
+## Supplementary expression views and reproducibility
+
+Sample-level compact heatmaps are saved in `plots_summary_samples/`. Optional full
+dotplots are generated with `make_dotplots: true`, using minimum size 0.6 and grey90.
+They use raw mean/detection summaries rather than the enrichment score, and are not
+embedded in this main report by default. `figure_index.html` links all generated figures.
+The main heatmaps are in `plots_summary/`, with corresponding CSV tables.
+
+```{r sample-published, out.width='100%'}
+if (isTRUE(params$embed_sample_heatmaps)) show_figures("published_samples")
+```
+
+```{r sample-consensus, out.width='100%'}
+if (isTRUE(params$embed_sample_heatmaps)) show_figures("consensus_samples")
+```
+
+```{r full-published, out.width='100%'}
+if (isTRUE(params$embed_dotplots)) show_figures("published")
+```
+
+```{r full-consensus, out.width='100%'}
+if (isTRUE(params$embed_dotplots)) show_figures("consensus")
+```
+
+Normalization and mapping are unchanged. Saved results can be refreshed without
+reloading counts by setting `reuse_results: true`; changed biological inputs require
+a fresh run. Source for the cluster-similarity calculation: Tung et al. (2023),
+*Genome Biology* 24:3, doi:10.1186/s13059-022-02845-1.
+
+```{r session-info}
+sessionInfo()
+```

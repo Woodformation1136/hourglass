@@ -34,7 +34,8 @@ rule summary:
         ),
         "outputs/Hourglass-Qi/summary.html"
 
-rule all:
+
+rule hourglass_analysis:
     input:
         # intra-species comparisons
         expand(
@@ -96,3 +97,8 @@ rule all:
                 # "Inter-species-hourglass_protoplasting-regressed"
             ]
         )
+
+
+rule validate_all:
+    input:
+        "outputs/Hourglass/Validate_cell_labels/Validate_cell_labels.html"
