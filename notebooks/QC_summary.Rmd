@@ -102,10 +102,13 @@ qc_sc <- lapply(c(params$sample_ids, params$validation_sample_ids), function(sam
   out$n_label_matched <- sum(!is.na(idx))
   out$n_transfer_pass <- sum(pass)
   out$pct_transfer_pass <- 100 * mean(pass)
-  if (is_hourglass) {
+  is_tar <- sample_id == "tar_nextseq_batch1"
+  if (is_hourglass || is_tar) {
     out$n_intra_fusiform <- sum(cell_label %in% fusiform_intra)
     out$n_intra_ray <- sum(cell_label %in% ray_intra)
-    out$n_inter_fusiform <- sum(cell_label %in% fusiform_inter)
+    # Tracheids are the terminal fusiform state in Tar.
+    inter_states <- if (is_tar) c(fusiform_intra, "Tracheid") else fusiform_inter
+    out$n_inter_fusiform <- sum(cell_label %in% inter_states)
   }
   out
 }) %>% bind_rows()
@@ -199,7 +202,11 @@ labels after the original transfer-pass criterion. These are label-based
 candidate counts, not a reconstruction of the cells assigned to pseudotime bins
 by Slingshot. Qi uses the supplied `celltype2` labels, with no transfer-pass
 criterion. Missing values indicate that a measure is not applicable. The Tar
-sample is included for annotation validation only.
+sample is included for annotation validation only. Its lineage counts are
+reported using the same precursor and ray states as the other scRNA-seq samples,
+with Tracheid replacing Fiber as the terminal state in the inter-species
+fusiform count. These counts do not indicate that Tar was included in the
+hourglass analyses.
 
 Sequencing reads, mapping rates, organellar fractions, doublet calls, and
 pre-filter cell recovery cannot be established from these inputs alone and are

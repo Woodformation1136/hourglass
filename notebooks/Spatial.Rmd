@@ -188,7 +188,7 @@ p <- SpatialDimPlot(
   pt.size.factor = .7
 ) +
   scale_fill_manual(
-    values = c("white", "#FA2A55")
+    values = c("#603140", "#EA526F")
   ) +
   theme(legend.position = "none")
 p
@@ -197,7 +197,7 @@ dirout_tmp <- file.path("outputs/notebook/Spatial/Revision")
 dir.create(dirout_tmp)
 ggsave(
   filename = file.path(
-        dirout_tmp, "spatial_outlier.png"
+        dirout_tmp, "spatial_outlier_EA526F.png"
     ),
     width=10,
     height=8
@@ -256,7 +256,7 @@ p <- SpatialDimPlot(
     pt.size.factor = .7
 ) +
   scale_fill_manual(
-    values = c("#9E0059", "#30638E", "#FF8811")
+    values = c("#9F005A", "#30638E", "#FF8811")
   ) +
   theme(legend.position = "none")
 p
