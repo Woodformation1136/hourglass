@@ -18,14 +18,9 @@ output:
     df_print: paged
 ---
 
-# Inter-species figures (3 Dec, 4 PM)
+# Plot inter-species hourglass results
 
-`marker` plots one sample's FuEP marker profile. `core` plots the two metric
-alignments of one ordered pair. `example` renders the Lch 1–Ptr 1 Spearman
-layouts; `statistics` uses only its original saved score table. `dtw_dec7`
-renders two heatmap tile-border alternatives using the same observed alignment.
-`dtw_dec9` exports the selected white-border heatmap with and without axis
-annotations.
+Plot FuEP marker profiles, observed alignments, and saved permutation and bootstrap statistics. Use Lch 1–Ptr 1 for the example panels.
 
 ```{r setup}
 library(ggplot2)
@@ -38,20 +33,20 @@ source("notebooks/scripts/plotting_inter_hourglass.R")
 
 stopifnot(params$plot_set %in% c("marker", "core", "example", "statistics", "dtw_dec7", "dtw_dec9"))
 if (params$plot_set %in% c("example", "statistics", "dtw_dec7", "dtw_dec9")) {
-  stopifnot(
-    params$sample_id_1 == "lch_tenx_batch1",
-    params$sample_id_2 == "ptr_tenx_batch1"
-  )
+    stopifnot(
+        params$sample_id_1 == "lch_tenx_batch1",
+        params$sample_id_2 == "ptr_tenx_batch1"
+    )
 }
 make_plot_dir(params$path_output)
 read_cache <- function(path, sample_id) {
-  x <- readRDS(path)
-  stopifnot(
-    identical(x$params$sample_id, sample_id),
-    x$params$n_bins == params$n_bins,
-    identical(colnames(x$pb), sprintf("%s-Fiber-%02d", x$species, seq_len(params$n_bins)))
-  )
-  x
+    x <- readRDS(path)
+    stopifnot(
+        identical(x$params$sample_id, sample_id),
+        x$params$n_bins == params$n_bins,
+        identical(colnames(x$pb), sprintf("%s-Fiber-%02d", x$species, seq_len(params$n_bins)))
+    )
+    x
 }
 ```
 
@@ -60,16 +55,16 @@ read_cache <- function(path, sample_id) {
 ```{r marker, eval=params$plot_set == "marker"}
 x <- read_cache(params$path_cache_1, params$sample_id_1)
 p_marker <- plot_marker_profile(
-  x$marker,
-  lineage = name_mapping(params$sample_id_1),
-  highlight = inter_highlight
+    x$marker,
+    lineage = name_mapping(params$sample_id_1),
+    highlight = inter_highlight
 ) +
-  theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
+    theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
 save_panel_svg(
-  file.path(params$path_output, sprintf("FuEP_marker_%s.svg", params$sample_id_1)),
-  p_marker,
-  size = 3,
-  height = 2.5
+    file.path(params$path_output, sprintf("FuEP_marker_%s.svg", params$sample_id_1)),
+    p_marker,
+    size = 3,
+    height = 2.5
 )
 write_plot_csv(x$marker$data, file.path(params$path_output, "plot_data_FuEP_marker.csv"))
 p_marker
@@ -77,9 +72,7 @@ p_marker
 
 ## Observed alignment
 
-Use the exact orthogroups exported by each original run. Species 1 (Lch) is
-the query and defines the stages. Match the original matrix orientation:
-`calculate_similarity(pb_L1_2, pb_L1_1)` followed by transposition for DTW.
+Use the saved pair-specific orthogroups. Species 1 defines the developmental stages. Transpose the similarity matrix from `calculate_similarity(pb_L1_2, pb_L1_1)` for DTW.
 
 ```{r alignments, eval=params$plot_set %in% c("core", "example", "dtw_dec7", "dtw_dec9")}
 source("notebooks/scripts/hourglass_analysis.R")
@@ -90,133 +83,154 @@ metrics <- if (params$plot_set == "core") c("spearman", "pearson") else "spearma
 results <- setNames(vector("list", length(metrics)), metrics)
 validation <- setNames(vector("list", length(metrics)), metrics)
 for (metric in metrics) {
-  scores <- read_inter_scores(
-    inter_key_path(params$sample_id_1, params$sample_id_2, metric),
-    params$sample_id_1, params$sample_id_2, metric
-  )
-  orth <- read_required_csv(
-    inter_key_path(
-      params$sample_id_1, params$sample_id_2, metric,
-      "key_summary-orthogroups.csv"
-    ),
-    c("cluster_id", "ptr", "egr", "lch", "tar")
-  )
-  stopifnot(nrow(orth) == scores$n_orthogroups)
-  pb_L1_1 <- inter_orthogroup_matrix(x1$pb, orth, x1$species)
-  pb_L1_2 <- inter_orthogroup_matrix(x2$pb, orth, x2$species)
-  similarity_L1 <- calculate_similarity(pb_L1_2, pb_L1_1, metrics = metric)
-  aligned_L1 <- align_similarity_matrix(
-    t(similarity_L1),
-    ceiling(params$window_dtw * max(dim(similarity_L1))),
-    open.begin = params$open.begin,
-    open.end = params$open.end
-  )
-  path <- get_aligned_path(list(aligned_L1 = aligned_L1), metric)
-  reconstructed <- score_table(as.data.frame(rbind(
-    hourglass_score(aligned_L1$path, x1$modules)
-  )))
-  delta <- reconstructed - scores$observed
-  if (any(abs(unlist(delta)) > 1e-6)) {
-    warning("Reconstructed ", metric, " scores differ from saved scores for ",
-            params$sample_id_1, " / ", params$sample_id_2)
-  }
-  validation[[metric]] <- data.frame(
-    metric = metric,
-    reconstructed_H = reconstructed$H,
-    saved_H = scores$observed$H,
-    difference_H = delta$H,
-    difference_early = delta$early,
-    difference_middle = delta$middle,
-    difference_late = delta$late
-  )
-  results[[metric]] <- list(matrix = t(similarity_L1), path = path)
+    scores <- read_inter_scores(
+        inter_key_path(params$sample_id_1, params$sample_id_2, metric),
+        params$sample_id_1,
+        params$sample_id_2,
+        metric
+    )
+    orth <- read_required_csv(
+        inter_key_path(
+            params$sample_id_1,
+            params$sample_id_2,
+            metric,
+            "key_summary-orthogroups.csv"
+        ),
+        c("cluster_id", "ptr", "egr", "lch", "tar")
+    )
+    stopifnot(nrow(orth) == scores$n_orthogroups)
+    pb_L1_1 <- inter_orthogroup_matrix(x1$pb, orth, x1$species)
+    pb_L1_2 <- inter_orthogroup_matrix(x2$pb, orth, x2$species)
+    similarity_L1 <- calculate_similarity(pb_L1_2, pb_L1_1, metrics = metric)
+    aligned_L1 <- align_similarity_matrix(
+        t(similarity_L1),
+        ceiling(params$window_dtw * max(dim(similarity_L1))),
+        open.begin = params$open.begin,
+        open.end = params$open.end
+    )
+    path <- get_aligned_path(list(aligned_L1 = aligned_L1), metric)
+    reconstructed <- score_table(
+        as.data.frame(
+            rbind(
+                hourglass_score(aligned_L1$path, x1$modules)
+            )
+        )
+    )
+    delta <- reconstructed - scores$observed
+    if (any(abs(unlist(delta)) > 1e-6)) {
+        warning(
+            "Reconstructed ",
+            metric,
+            " scores differ from saved scores for ",
+            params$sample_id_1,
+            " / ",
+            params$sample_id_2
+        )
+    }
+    validation[[metric]] <- data.frame(
+        metric = metric,
+        reconstructed_H = reconstructed$H,
+        saved_H = scores$observed$H,
+        difference_H = delta$H,
+        difference_early = delta$early,
+        difference_middle = delta$middle,
+        difference_late = delta$late
+    )
+    results[[metric]] <- list(matrix = t(similarity_L1), path = path)
 }
 write_plot_csv(bind_rows(validation), file.path(params$path_output, "observed_score_check.csv"))
 paths <- lapply(results, `[[`, "path")
 plot_data <- bind_rows(paths) %>%
-  mutate(stage = case_when(
-    L1_i %in% x1$modules$early ~ "early",
-    L1_i %in% x1$modules$middle ~ "middle",
-    L1_i %in% x1$modules$late ~ "late"
-  ))
+    mutate(
+        stage = case_when(
+            L1_i %in% x1$modules$early ~ "early",
+            L1_i %in% x1$modules$middle ~ "middle",
+            L1_i %in% x1$modules$late ~ "late"
+        )
+    )
 write_plot_csv(plot_data, file.path(params$path_output, "plot_data_similarity.csv"))
 ```
 
 ```{r similarity-profile, eval=params$plot_set %in% c("core", "example")}
 p_similarity <- plot_aligned_similarity(
-  paths, x1$modules$middle, params$n_bins,
-  bin_labels = colnames(x1$pb),
-  x_label = paste(name_mapping(params$sample_id_1), "pseudotime bin"),
-  highlight = inter_highlight
+    paths,
+    x1$modules$middle,
+    params$n_bins,
+    bin_labels = colnames(x1$pb),
+    x_label = paste(name_mapping(params$sample_id_1), "pseudotime bin"),
+    highlight = inter_highlight
 ) +
-  theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
+    theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
 ```
 
 ```{r combined-profile, eval=params$plot_set == "core"}
 save_panel_svg(
-  file.path(params$path_output, "aligned_similarity_spearman_pearson.svg"),
-  p_similarity,
-  size = 3,
-  height = 2.5
+    file.path(params$path_output, "aligned_similarity_spearman_pearson.svg"),
+    p_similarity,
+    size = 3,
+    height = 2.5
 )
 p_similarity
 ```
 
 ## Lch 1–Ptr 1 example
 
-The page-3 examples reuse the current intra-species styling. The pseudotime
-colour gradients were explicitly deferred. Vessel and non-lineage cells
-are shown in the neutral grey rather than the blue vessel colour.
+Plot vessel and non-lineage cells in grey.
 
 ```{r example-umaps, eval=params$plot_set == "example"}
 for (i in 1:2) {
-  x <- list(x1, x2)[[i]]
-  d <- x$umap_data
-  if (is.null(d)) stop("Missing imported UMAP for ", x$params$sample_id)
-  d$cell_label <- as.character(d$cell_label)
-  d$cell_label[!d$cell_label %in% inter_states] <- NA_character_
-  # Draw the uncoloured cells first; do not remove them from the UMAP.
-  d <- d[order(!is.na(d$cell_label)), , drop = FALSE]
-  p <- plot_umap(d, na_color = "#D4D4D4")
-  save_svg_cm(
-    file.path(params$path_output, paste0(name_mapping(x$params$sample_id), "_UMAP.svg")),
-    p, 2.5, 2.5
-  )
-  print(p)
+    x <- list(x1, x2)[[i]]
+    d <- x$umap_data
+    if (is.null(d)) stop("Missing imported UMAP for ", x$params$sample_id)
+    d$cell_label <- as.character(d$cell_label)
+    d$cell_label[!d$cell_label %in% inter_states] <- NA_character_
+    # Draw the uncoloured cells first; do not remove them from the UMAP.
+    d <- d[order(!is.na(d$cell_label)), , drop = FALSE]
+    p <- plot_umap(d, na_color = "#D4D4D4")
+    save_svg_cm(
+        file.path(params$path_output, paste0(name_mapping(x$params$sample_id), "_UMAP.svg")),
+        p,
+        2.5,
+        2.5
+    )
+    print(p)
 }
 ```
 
 ```{r example-composition, eval=params$plot_set == "example"}
 composition <- bind_rows(
-  transform(as.data.frame(x1$comp), species = "Lch"),
-  transform(as.data.frame(x2$comp), species = "Ptr")
+    transform(as.data.frame(x1$comp), species = "Lch"),
+    transform(as.data.frame(x2$comp), species = "Ptr")
 )
 composition <- composition[composition$cell_type %in% inter_states, , drop = FALSE]
 composition$species <- factor(composition$species, levels = c("Lch", "Ptr"))
 composition$bin <- factor(composition$bin, levels = seq_len(params$n_bins))
 composition$cell_type <- factor(composition$cell_type, levels = inter_states)
 p_comp <- ggplot(composition, aes(bin, Freq, fill = cell_type)) +
-  geom_col(position = "fill", width = 0.92) +
-  facet_grid(species ~ ., switch = "y") +
-  scale_fill_manual(values = color_palette) +
-  scale_x_discrete(drop = FALSE, expand = expansion(add = 0.5)) +
-  scale_y_continuous(
-    labels = scales::label_percent(),
-    breaks = seq(0, 1, 0.25),
-    expand = c(0, 0),
-    position = "right"
-  ) +
-  theme_panel3cm("none") +
-  theme(
-    legend.position = "none",
-    panel.spacing.y = grid::unit(1, "mm"),
-    strip.background = element_rect(fill = col_grid, colour = "black"),
-    strip.text.y.left = element_text(angle = 90, size = 7)
-  ) +
-  labs(x = "Pseudotime bin", y = NULL)
+    geom_col(position = "fill", width = 0.92) +
+    facet_grid(species ~ ., switch = "y") +
+    scale_fill_manual(values = color_palette) +
+    scale_x_discrete(drop = FALSE, expand = expansion(add = 0.5)) +
+    scale_y_continuous(
+        labels = scales::label_percent(),
+        breaks = seq(0, 1, 0.25),
+        expand = c(0, 0),
+        position = "right"
+    ) +
+    theme_panel3cm("none") +
+    theme(
+        legend.position = "none",
+        panel.spacing.y = grid::unit(1, "mm"),
+        strip.background = element_rect(fill = col_grid, colour = "black"),
+        strip.text.y.left = element_text(angle = 90, size = 7)
+    ) +
+    labs(x = "Pseudotime bin", y = NULL)
 save_panel_svg(
-  file.path(params$path_output, "Lch1-Ptr1_composition.svg"),
-  p_comp, size = 3.4, height = 2.5, include_strips = TRUE
+    file.path(params$path_output, "Lch1-Ptr1_composition.svg"),
+    p_comp,
+    size = 3.4,
+    height = 2.5,
+    include_strips = TRUE
 )
 write_plot_csv(composition, file.path(params$path_output, "plot_data_composition.csv"))
 p_comp
@@ -224,26 +238,29 @@ p_comp
 
 ```{r example-dtw-and-profiles, eval=params$plot_set == "example"}
 p_dtw <- plot_dtw_path(
-  results$spearman$matrix,
-  results$spearman$path,
-  "spearman",
-  x_label = "Ptr reference bin",
-  y_label = "Lch query bin"
+    results$spearman$matrix,
+    results$spearman$path,
+    "spearman",
+    x_label = "Ptr reference bin",
+    y_label = "Lch query bin"
 ) +
-  theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
+    theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
 save_panel_svg(file.path(params$path_output, "Lch1-Ptr1_DTW_spearman.svg"), p_dtw, 2.5)
 # Page 3 requests the same size as the intra-species example, separately
 # from the rectangular profiles requested on page 1.
 save_panel_svg(file.path(params$path_output, "Lch1-Ptr1_aligned_similarity_spearman.svg"), p_similarity, 3)
 for (x in list(x1, x2)) {
-  p_marker <- plot_marker_profile(
-    x$marker, lineage = name_mapping(x$params$sample_id), highlight = inter_highlight
-  )
-  save_panel_svg(
-    file.path(params$path_output, paste0(name_mapping(x$params$sample_id), "_FuEP_marker.svg")),
-    p_marker, 3
-  )
-  print(p_marker)
+    p_marker <- plot_marker_profile(
+        x$marker,
+        lineage = name_mapping(x$params$sample_id),
+        highlight = inter_highlight
+    )
+    save_panel_svg(
+        file.path(params$path_output, paste0(name_mapping(x$params$sample_id), "_FuEP_marker.svg")),
+        p_marker,
+        3
+    )
+    print(p_marker)
 }
 p_dtw
 p_similarity
@@ -251,64 +268,60 @@ p_similarity
 
 ## Lch 1–Ptr 1 DTW heatmap alternatives (7 Dec)
 
-Use the same Spearman alignment as the original inter-species example.
-Keep the 2.5-cm panel, original similarity limits and cyan alignment path.
-Both variants have a pure-white to black scale and differ only in tile outlines.
+Plot the same Spearman alignment with alternative tile borders (2.5-cm panel).
 
 ```{r dtw-dec7, eval=params$plot_set == "dtw_dec7"}
 for (border in c("#F2F2F2", "#FFFFFF")) {
-  p_dtw <- plot_dtw_path(
+    p_dtw <- plot_dtw_path(
+        results$spearman$matrix,
+        results$spearman$path,
+        "spearman",
+        x_label = "Ptr reference bin",
+        y_label = "Lch query bin",
+        low_color = "#FFFFFF",
+        tile_border = border,
+        tile_linewidth = 0.15
+    ) +
+        theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
+    filename <- sprintf("Lch1-Ptr1_DTW_spearman_border_%s.svg", substring(border, 2))
+    save_panel_svg(file.path(params$path_output, filename), p_dtw, 2.5)
+    print(p_dtw)
+}
+```
+
+## Lch 1–Ptr 1 DTW heatmaps (9 Dec)
+
+Plot the white-border DTW heatmap with and without axis annotations.
+
+```{r dtw-dec9, eval=params$plot_set == "dtw_dec9"}
+p_dtw <- plot_dtw_path(
     results$spearman$matrix,
     results$spearman$path,
     "spearman",
     x_label = "Ptr reference bin",
     y_label = "Lch query bin",
     low_color = "#FFFFFF",
-    tile_border = border,
+    tile_border = "#FFFFFF",
     tile_linewidth = 0.15
-  ) +
-    theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
-  filename <- sprintf("Lch1-Ptr1_DTW_spearman_border_%s.svg", substring(border, 2))
-  save_panel_svg(file.path(params$path_output, filename), p_dtw, 2.5)
-  print(p_dtw)
-}
-```
-
-## Lch 1–Ptr 1 DTW heatmaps (9 Dec)
-
-Use the selected white-to-black similarity palette and white tile borders.
-Export the same 2.5-cm panel with and without x/y-axis annotations.
-Keep the similarity legend, frame and alignment path in both versions.
-
-```{r dtw-dec9, eval=params$plot_set == "dtw_dec9"}
-p_dtw <- plot_dtw_path(
-  results$spearman$matrix,
-  results$spearman$path,
-  "spearman",
-  x_label = "Ptr reference bin",
-  y_label = "Lch query bin",
-  low_color = "#FFFFFF",
-  tile_border = "#FFFFFF",
-  tile_linewidth = 0.15
 ) +
-  theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
+    theme(plot.margin = margin(12, 12, 10, 4, unit = "pt"))
 p_dtw_no_axes <- p_dtw + theme(
-  axis.title.x = element_blank(),
-  axis.title.y = element_blank(),
-  axis.text.x = element_blank(),
-  axis.text.y = element_blank(),
-  axis.ticks.x = element_blank(),
-  axis.ticks.y = element_blank()
+    axis.title.x = element_blank(),
+    axis.title.y = element_blank(),
+    axis.text.x = element_blank(),
+    axis.text.y = element_blank(),
+    axis.ticks.x = element_blank(),
+    axis.ticks.y = element_blank()
 )
 save_panel_svg(
-  file.path(params$path_output, "Lch1-Ptr1_DTW_spearman_with_axes.svg"),
-  p_dtw,
-  2.5
+    file.path(params$path_output, "Lch1-Ptr1_DTW_spearman_with_axes.svg"),
+    p_dtw,
+    2.5
 )
 save_panel_svg(
-  file.path(params$path_output, "Lch1-Ptr1_DTW_spearman_without_axes.svg"),
-  p_dtw_no_axes,
-  2.5
+    file.path(params$path_output, "Lch1-Ptr1_DTW_spearman_without_axes.svg"),
+    p_dtw_no_axes,
+    2.5
 )
 p_dtw
 p_dtw_no_axes
@@ -316,86 +329,106 @@ p_dtw_no_axes
 
 ## Saved Spearman statistics for the example
 
-The original stage figures use medians and the central 90% band. Reuse the
-current intra-species sizing and colours, retaining that inter-species
-summary definition. Stage summaries omit missing values separately for each
-stage. H and its interval use only finite saved bootstrap H values, as in
-`Inter-species-summary.Rmd`. Saved replicate counts and the number of finite
-H values are reported separately.
+Plot stage-wise medians and central 90% intervals. Calculate stage summaries from nonmissing scores and the H interval from finite bootstrap H scores. Report saved and finite bootstrap counts.
 
 ```{r example-statistics, eval=params$plot_set == "statistics"}
 scores <- read_inter_scores(
-  inter_key_path(params$sample_id_1, params$sample_id_2, "spearman"),
-  params$sample_id_1, params$sample_id_2, "spearman"
+    inter_key_path(params$sample_id_1, params$sample_id_2, "spearman"),
+    params$sample_id_1,
+    params$sample_id_2,
+    "spearman"
 )
 obs_H <- scores$observed$H
 bootstrap_H <- scores$bootstrap[is.finite(scores$bootstrap$H), , drop = FALSE]
 if (nrow(bootstrap_H) < 2L) {
-  stop("Fewer than two finite saved bootstrap H values")
+    stop("Fewer than two finite saved bootstrap H values")
 }
 ci <- unname(quantile(bootstrap_H$H, c(0.05, 0.95)))
 perm_limits <- shared_h_limits(c(obs_H, scores$permutation$H))
 boot_limits <- c(-0.1, 0.3)
-if (any(c(obs_H, bootstrap_H$H, ci) < boot_limits[1] |
-        c(obs_H, bootstrap_H$H, ci) > boot_limits[2])) {
-  warning("The requested bootstrap x range clips saved values; see the original scores and interval.")
+if (
+    any(
+        c(obs_H, bootstrap_H$H, ci) < boot_limits[1] |
+        c(obs_H, bootstrap_H$H, ci) > boot_limits[2]
+    )
+) {
+    warning("The requested bootstrap x range clips saved values; see the original scores and interval.")
 }
 write_plot_csv(
-  data.frame(
-    sample_id_1 = params$sample_id_1,
-    sample_id_2 = params$sample_id_2,
-    metric = "spearman",
-    observed_H = obs_H,
-    lower = ci[1],
-    upper = ci[2],
-    ci_level = 0.90,
-    n_permutation = nrow(scores$permutation),
-    n_bootstrap = nrow(bootstrap_H),
-    n_bootstrap_saved = nrow(scores$bootstrap),
-    n_bootstrap_nonfinite_H = nrow(scores$bootstrap) - nrow(bootstrap_H),
-    n_bootstrap_early = sum(is.finite(scores$bootstrap$early)),
-    n_bootstrap_middle = sum(is.finite(scores$bootstrap$middle)),
-    n_bootstrap_late = sum(is.finite(scores$bootstrap$late)),
-    x_min = perm_limits[1],
-    x_max = perm_limits[2],
-    bootstrap_x_min = boot_limits[1],
-    bootstrap_x_max = boot_limits[2]
-  ),
-  file.path(params$path_output, "Lch1-Ptr1_observed_H.csv")
+    data.frame(
+        sample_id_1 = params$sample_id_1,
+        sample_id_2 = params$sample_id_2,
+        metric = "spearman",
+        observed_H = obs_H,
+        lower = ci[1],
+        upper = ci[2],
+        ci_level = 0.90,
+        n_permutation = nrow(scores$permutation),
+        n_bootstrap = nrow(bootstrap_H),
+        n_bootstrap_saved = nrow(scores$bootstrap),
+        n_bootstrap_nonfinite_H = nrow(scores$bootstrap) - nrow(bootstrap_H),
+        n_bootstrap_early = sum(is.finite(scores$bootstrap$early)),
+        n_bootstrap_middle = sum(is.finite(scores$bootstrap$middle)),
+        n_bootstrap_late = sum(is.finite(scores$bootstrap$late)),
+        x_min = perm_limits[1],
+        x_max = perm_limits[2],
+        bootstrap_x_min = boot_limits[1],
+        bootstrap_x_max = boot_limits[2]
+    ),
+    file.path(params$path_output, "Lch1-Ptr1_observed_H.csv")
 )
 p_perm_stage <- plot_stage_summary(
-  scores$observed, scores$permutation, "spearman", "permutation", center = median
+    scores$observed,
+    scores$permutation,
+    "spearman",
+    "permutation",
+    center = median
 )
 p_boot_stage <- plot_stage_summary(
-  scores$observed, scores$bootstrap, "spearman", "bootstrap",
-  center = median, na.rm = TRUE
+    scores$observed,
+    scores$bootstrap,
+    "spearman",
+    "bootstrap",
+    center = median,
+    na.rm = TRUE
 )
 p_perm_H <- plot_h_distribution(
-  scores$permutation, obs_H, "spearman", "permutation", perm_limits
+    scores$permutation,
+    obs_H,
+    "spearman",
+    "permutation",
+    perm_limits
 )
 p_boot_H <- plot_h_distribution(
-  bootstrap_H, obs_H, "spearman", "bootstrap", boot_limits, bins = 40
+    bootstrap_H,
+    obs_H,
+    "spearman",
+    "bootstrap",
+    boot_limits,
+    bins = 40
 )
 p_interval <- plot_h_interval(obs_H, ci, "spearman", boot_limits)
 plots <- list(
-  permutation_stage = p_perm_stage,
-  bootstrap_stage = p_boot_stage,
-  permutation_H = p_perm_H,
-  bootstrap_H = p_boot_H,
-  bootstrap_H_interval = p_interval
+    permutation_stage = p_perm_stage,
+    bootstrap_stage = p_boot_stage,
+    permutation_H = p_perm_H,
+    bootstrap_H = p_boot_H,
+    bootstrap_H_interval = p_interval
 )
 for (nm in names(plots)) {
-  save_panel_svg(
-    file.path(params$path_output, paste0("Lch1-Ptr1_", nm, ".svg")), plots[[nm]], 3
-  )
-  print(plots[[nm]])
+    save_panel_svg(
+        file.path(params$path_output, paste0("Lch1-Ptr1_", nm, ".svg")),
+        plots[[nm]],
+        3
+    )
+    print(plots[[nm]])
 }
 p_pair <- save_bootstrap_pair_svg(
-  file.path(params$path_output, "Lch1-Ptr1_bootstrap_H_and_interval.svg"),
-  histogram = p_boot_H,
-  interval = p_interval,
-  panel_size = 3,
-  interval_height = 0.8
+    file.path(params$path_output, "Lch1-Ptr1_bootstrap_H_and_interval.svg"),
+    histogram = p_boot_H,
+    interval = p_interval,
+    panel_size = 3,
+    interval_height = 0.8
 )
 grid::grid.newpage()
 grid::grid.draw(p_pair)
