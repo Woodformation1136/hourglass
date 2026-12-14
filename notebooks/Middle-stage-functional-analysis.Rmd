@@ -53,10 +53,10 @@ Read old DEG results
 ```{r}
 deg_old <- read.csv(params$path_deg_old)
 gid_old <- deg_old %>% filter(
-  p_val_adj < 0.05,
-  avg_log2FC > 1.0
+    p_val_adj < 0.05,
+    avg_log2FC > 1.0
 ) %>% pull(
-  ath_acession
+    ath_acession
 ) %>% sub("[.][0-9]$", "", .)
 gid_old <- gid_old[!is.na(gid_old)]
 length(gid_old)
@@ -67,12 +67,12 @@ Read protoplasting up-regulated genes
 ```{r}
 deg_proto <- read.csv(params$path_protoplasting)
 gid_proto <- deg_proto %>% filter(
-  log2FoldChange.sn > 1.5,
-  padj.sn < 0.05,
-  log2FoldChange.sp > 1.5,
-  padj.sp < 0.05,
+    log2FoldChange.sn > 1.5,
+    padj.sn < 0.05,
+    log2FoldChange.sp > 1.5,
+    padj.sp < 0.05,
 ) %>% pull(
-  arab_best_hit
+    arab_best_hit
 )
 gid_proto <- gid_proto[gid_proto != ""]
 head(gid_proto)
@@ -84,10 +84,14 @@ Setdiff
 gid_old_not_proto <- setdiff(gid_old, gid_proto)
 gid_old_and_proto <- intersect(gid_old, gid_proto)
 cat(
-  "Old DEG: ", length(gid_old),
-  "\nProtplasting DEG: ", length(gid_proto),
-  "\nSetdiff DEG: ", length(gid_old_not_proto),
-  "\nIntersect DEG: ", length(gid_old_and_proto)
+    "Old DEG: ",
+    length(gid_old),
+    "\nProtplasting DEG: ",
+    length(gid_proto),
+    "\nSetdiff DEG: ",
+    length(gid_old_not_proto),
+    "\nIntersect DEG: ",
+    length(gid_old_and_proto)
 )
 
 dir.create(params$outdir)
@@ -112,34 +116,37 @@ close(con_inter)
 ```{r}
 # old results
 ortho_old <- deg_old %>% filter(
-  p_val_adj < 0.05,
-  avg_log2FC > 1.0
+    p_val_adj < 0.05,
+    avg_log2FC > 1.0
 ) %>% pull(
-  X
+    X
 ) %>% sub("Cluster-", "", .)
-pop_old <- orthogroups %>% 
-  filter(
-    cluster_id %in% ortho_old,
-    species_name == "PoT"
-  ) %>%
-  pull(gene_name)
+pop_old <- orthogroups %>%
+    filter(
+        cluster_id %in% ortho_old,
+        species_name == "PoT"
+    ) %>%
+    pull(gene_name)
 
 # protoplasting genes
 pop_proto <- deg_proto %>% filter(
-  log2FoldChange.sn > 1.5,
-  padj.sn < 0.05,
-  log2FoldChange.sp > 1.5,
-  padj.sp < 0.05,
+    log2FoldChange.sn > 1.5,
+    padj.sn < 0.05,
+    log2FoldChange.sp > 1.5,
+    padj.sp < 0.05,
 ) %>% pull(
-  gene
+    gene
 )
 
 # write
 pop_old_not_proto <- setdiff(pop_old, pop_proto)
 cat(
-  "Old DEG: ", length(pop_old),
-  "\nProtplasting DEG: ", length(pop_proto),
-  "\nSetdiff DEG: ", length(pop_old_not_proto)
+    "Old DEG: ",
+    length(pop_old),
+    "\nProtplasting DEG: ",
+    length(pop_proto),
+    "\nSetdiff DEG: ",
+    length(pop_old_not_proto)
 )
 
 dir.create(params$outdir)
