@@ -412,6 +412,33 @@ rule all_ppt_dec9:
         DEC9_OUTPUTS
 
 
+# Only figures affected by the revised inter-species alignment and its
+# saved statistical results. The 9 Dec DTW SVGs are the manuscript versions;
+# the 7 Dec alternatives and intra-species figures are intentionally excluded.
+REVISED_INTER_PPT_OUTPUTS = (
+    expand(
+        INTER + f"/{LCH}/{{sample2}}/core/aligned_similarity_spearman_pearson.svg",
+        sample2=INTER_REFERENCES,
+    )
+    + [
+        f"{INTER_EXAMPLE}/Lch1-Ptr1_DTW_spearman.svg",
+        f"{INTER_EXAMPLE}/Lch1-Ptr1_aligned_similarity_spearman.svg",
+    ]
+    + [f"{INTER_DTW_DEC9}/{name}" for name in INTER_DTW_DEC9_SVGS]
+    + [f"{INTER_STATISTICS}/{name}" for name in INTER_STATISTICS_SVGS]
+    + [
+        f"{SPECIES}/{workflow}/{name}"
+        for workflow in INTER_WORKFLOWS
+        for name in INTER_POOLED_SVGS
+    ]
+)
+
+
+rule replot_inter_species_ppt:
+    input:
+        REVISED_INTER_PPT_OUTPUTS
+
+
 rule all_ppt:
     input:
         PPT_SVGS,
@@ -977,6 +1004,8 @@ rule plot_inter_dtw_dec9:
         rmd=INTER_RMD,
         helpers=INTER_HELPERS,
         analysis_functions="notebooks/scripts/hourglass_analysis.R",
+        cache1=f"{INTER_CACHE}/{LCH}/observed_plotting.rds",
+        cache2=f"{INTER_CACHE}/{PTR}/observed_plotting.rds",
     output:
         html=f"{INTER_DTW_DEC9}/plotting.html",
         svgs=[f"{INTER_DTW_DEC9}/{name}" for name in INTER_DTW_DEC9_SVGS],
@@ -984,7 +1013,7 @@ rule plot_inter_dtw_dec9:
         validation=f"{INTER_DTW_DEC9}/observed_score_check.csv",
     params:
         outdir=INTER_DTW_DEC9,
-        # Read the existing sample caches; do not invoke their producer rules.
+        # Cache producers are dependencies: DTW cannot start before they finish.
         render_params=lambda wc: inter_params(LCH, PTR, "dtw_dec9"),
     log:
         "logs/Plotting/Figures_20261209/DTW_inter.log"
