@@ -35,7 +35,6 @@ The main analyses are organized in `notebooks/`:
 | Notebook | Analysis |
 | --- | --- |
 | `Transfer_cell_label.Rmd` | Transfer cell labels between samples of the same species |
-| `Validate_cell_labels.Rmd` | Compare cell-type expression profiles and marker gene expression |
 | `Intra-species-hourglass.Rmd` | Test the hourglass model between fusiform and ray lineages |
 | `Inter-species-hourglass.Rmd` | Test the hourglass model across species using single-copy orthogroups |
 | `*-hourglass_protoplasting-excluded.Rmd` | Repeat the hourglass analyses after excluding protoplasting-induced genes |
