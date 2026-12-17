@@ -17,17 +17,6 @@ Before running the workflow, update the input paths in
 Apptainer bind paths in [`config/slurm/config.yaml`](config/slurm/config.yaml).
 Check the input paths specified in the Rmd files as well.
 
-The following input files are not included in this repository:
-
-- Cell Ranger outputs specified in `samples[].results_old.10x`.
-- Orthogroup table (`outputs/ortholog_info.csv`).
-- Marker gene lists (`test/Hourglass/Consensus_cell_labelling_ptr/`) and
-  protoplasting-induced genes (`test/protoplast_sensitive/dea_all.csv`).
-- Qi's spatial transcriptomic data (`rawdata/Qi_spatial/stall_fin_cnameChecked.Rdata`).
-- Visium and AspWood data (`rawdata/Quanzi_Visium/` and `rawdata/AspWood/`).
-- Reference genomes, gene annotations and additional marker tables used in
-  the cell-label validation and functional analyses.
-
 ## Analysis
 
 The main analyses are organized in `notebooks/`:
